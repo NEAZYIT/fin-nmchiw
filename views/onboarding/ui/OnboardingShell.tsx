@@ -52,16 +52,16 @@ export function OnboardingShell({
       <BlurSweep active={sweeping} />
       <Header />
 
-      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 pt-4 pb-28 sm:px-8 sm:py-8 lg:px-12">
-        <div className="grid flex-1 grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
+      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col px-5 pt-4 pb-28 sm:px-10 sm:py-8 lg:px-16">
+        <div className="grid flex-1 grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
           {/* Left Form Column */}
-          <div className="lg:col-span-5 flex flex-col justify-center">
+          <div className="lg:col-span-6 flex flex-col justify-center">
             <div className="mb-7 flex items-center gap-4">
               <span className="text-sm font-semibold tabular-nums text-accent">
                 {step} / {totalSteps}
               </span>
               <div
-                className="flex flex-1 max-w-[260px] items-center gap-2"
+                className="flex flex-1 max-w-[280px] items-center gap-2"
                 role="progressbar"
                 aria-valuenow={step}
                 aria-valuemin={1}
@@ -123,8 +123,8 @@ export function OnboardingShell({
             </div>
           </div>
 
-          {/* Right Editorial Illustration Column (Large with soft shadow & bottom blur fade) */}
-          <div className="lg:col-span-7 flex items-center justify-center">
+          {/* Right Editorial Illustration Column (Crisp cutout with clean soft shadow) */}
+          <div className="lg:col-span-6 flex items-center justify-center">
             <AnimatePresence mode="wait">
               <motion.div
                 key={illustrationSrc}
@@ -138,20 +138,14 @@ export function OnboardingShell({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-6 rounded-full opacity-0 transition-opacity duration-300 dark:opacity-100 bg-[radial-gradient(circle_at_center,rgba(245,245,243,0.16)_0%,rgba(245,245,243,0.04)_52%,transparent_75%)]"
                 />
-                <div className="relative overflow-hidden [mask-image:linear-gradient(to_bottom,black_80%,transparent_100%)]">
-                  <Image
-                    src={illustrationSrc}
-                    alt={illustrationAlt}
-                    width={1560}
-                    height={1180}
-                    priority
-                    className="relative z-10 h-auto w-full object-contain drop-shadow-[0_22px_48px_rgba(0,0,0,0.09)] dark:drop-shadow-[0_14px_40px_rgba(255,255,255,0.07)]"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-16 bg-gradient-to-t from-background via-background/65 to-transparent backdrop-blur-[3px]"
-                  />
-                </div>
+                <Image
+                  src={illustrationSrc}
+                  alt={illustrationAlt}
+                  width={1560}
+                  height={1180}
+                  priority
+                  className="relative z-10 h-auto w-full object-contain drop-shadow-[0_20px_42px_rgba(0,0,0,0.08)] dark:drop-shadow-[0_14px_40px_rgba(255,255,255,0.07)]"
+                />
               </motion.div>
             </AnimatePresence>
           </div>

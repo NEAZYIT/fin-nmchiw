@@ -1,13 +1,13 @@
 "use client";
 
 import { Check, Minus, Plus, User, UserPlus, Users, UsersRound } from "lucide-react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import type { Preferences } from "@/entities/outing";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface } from "@/shared/ui";
-import { OpenUIAIPrompt } from "@/shared/ui/openui";
+import { BeamSurface, RollingNumber } from "@/shared/ui";
+import { OpenUIHeading } from "@/shared/ui/openui";
 
 type GroupType = Preferences["group"];
 
@@ -24,13 +24,11 @@ const GROUP_OPTIONS: Array<{
 
 export function ParticipantsSelector() {
   const locale = useOutingStore((s) => s.locale);
-  const city = useOutingStore((s) => s.draft.city);
   const group = useOutingStore((s) => s.draft.group);
   const people = useOutingStore((s) => s.draft.people);
   const updateDraft = useOutingStore((s) => s.updateDraft);
 
   const dict = dictionaries[locale];
-  const cityName = city?.name ?? "Maroc";
 
   const handleSelectGroup = (nextGroup: GroupType, defaultPeople: number) => {
     if (nextGroup === "solo") {
@@ -45,26 +43,15 @@ export function ParticipantsSelector() {
     updateDraft({ group: nextGroup, people: clampedPeople });
   };
 
-  const canAdjustPeople = group === "friends" || group === "family";
+  const showStepper = group === "friends" || group === "family";
 
   return (
     <div className="space-y-6">
-      <OpenUIAIPrompt text={dict.participantsStep.aiHint(cityName)} />
-
-      <motion.div
-        initial={{ opacity: 0, filter: "blur(10px)", x: 18 }}
-        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-        transition={{ duration: 0.36, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
-        className="space-y-2.5"
-      >
-        <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.025em] text-foreground sm:text-[48px] lg:text-[54px]">
-          {dict.participantsStep.titlePrefix}{" "}
-          <span className="text-accent">{dict.participantsStep.titleHighlight}</span>
-        </h1>
-        <p className="text-[16px] leading-relaxed text-muted sm:text-[18px]">
-          {dict.participantsStep.subtitle}
-        </p>
-      </motion.div>
+      <OpenUIHeading
+        prefix={dict.participantsStep.titlePrefix}
+        highlight={dict.participantsStep.titleHighlight}
+        subtitle={dict.participantsStep.subtitle}
+      />
 
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
         {GROUP_OPTIONS.map((option, idx) => {
@@ -77,7 +64,7 @@ export function ParticipantsSelector() {
               animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
               transition={{
                 duration: 0.3,
-                delay: 0.14 + idx * 0.045,
+                delay: 0.1 + idx * 0.045,
                 ease: [0.22, 1, 0.36, 1],
               }}
             >
@@ -112,45 +99,71 @@ export function ParticipantsSelector() {
         })}
       </div>
 
-      {/* Stepper */}
-      <motion.div
-        initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
-        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-        transition={{ duration: 0.32, delay: 0.32, ease: [0.22, 1, 0.36, 1] }}
-        className="flex items-center justify-between gap-4 pt-1"
-      >
-        <span className="text-[15px] font-medium text-muted">
-          {dict.participantsStep.peopleCountLabel}
-        </span>
+      {/* Apple-style Floating Number Switcher (Hidden for solo & couple) */}
+      <AnimatePresence initial={false}>
+        {showStepper && (
+          <motion.div
+            key="group-stepper"
+            initial={{ opacity: 0, height: 0, filter: "blur(8px)", y: 8 }}
+            animate={{ opacity: 1, height: "auto", filter: "blur(0px)", y: 0 }}
+            exit={{ opacity: 0, height: 0, filter: "blur(6px)", y: -6 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+              <span className="text-[15px] font-medium text-muted">
+                {dict.participantsStep.peopleCountLabel}
+              </span>
 
-        <BeamSurface rounded="full" className="w-auto">
-          <div className="flex items-center gap-2 px-2 py-1">
-            <button
-              type="button"
-              aria-label="Decrease participants"
-              disabled={!canAdjustPeople || people <= 2}
-              onClick={() => updateDraft({ people: Math.max(2, people - 1) })}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
+              <div className="flex items-center gap-4">
+                {/* Floating big Apple-style rolling number */}
+                <div className="flex h-12 min-w-[3.2rem] items-center justify-center rounded-2xl bg-selected/80 px-3 text-[26px] font-bold text-accent shadow-xs">
+                  <RollingNumber value={people} />
+                </div>
 
-            <span className="min-w-[2.2rem] text-center text-[17px] font-bold tabular-nums text-foreground">
-              {people}
-            </span>
+                <BeamSurface rounded="full" className="w-auto">
+                  <div className="flex items-center gap-1.5 px-2 py-1">
+                    <button
+                      type="button"
+                      aria-label="Decrease participants"
+                      disabled={people <= 2}
+                      onClick={() => updateDraft({ people: Math.max(2, people - 1) })}
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
 
-            <button
-              type="button"
-              aria-label="Increase participants"
-              disabled={!canAdjustPeople || people >= 10}
-              onClick={() => updateDraft({ people: Math.min(10, people + 1) })}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-        </BeamSurface>
-      </motion.div>
+                    <input
+                      type="number"
+                      min={2}
+                      max={99}
+                      value={people}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.target.value, 10);
+                        if (!Number.isNaN(parsed)) {
+                          updateDraft({ people: Math.min(99, Math.max(2, parsed)) });
+                        }
+                      }}
+                      aria-label={dict.participantsStep.peopleCountLabel}
+                      className="w-12 bg-transparent text-center text-[17px] font-bold tabular-nums text-foreground focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    />
+
+                    <button
+                      type="button"
+                      aria-label="Increase participants"
+                      disabled={people >= 99}
+                      onClick={() => updateDraft({ people: Math.min(99, people + 1) })}
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                </BeamSurface>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

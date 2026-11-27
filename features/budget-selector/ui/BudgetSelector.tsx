@@ -10,8 +10,8 @@ import {
   madToCentimes,
 } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface } from "@/shared/ui";
-import { OpenUIAIPrompt } from "@/shared/ui/openui";
+import { BeamSurface, RollingNumber } from "@/shared/ui";
+import { OpenUIHeading } from "@/shared/ui/openui";
 
 const PRESETS = [
   { id: "eco" as const, mad: 100, icon: Coins },
@@ -24,7 +24,6 @@ const MAX_MAD = 500;
 
 export function BudgetSelector() {
   const locale = useOutingStore((s) => s.locale);
-  const city = useOutingStore((s) => s.draft.city);
   const people = useOutingStore((s) => s.draft.people);
   const budgetPerPersonCentimes = useOutingStore(
     (s) => s.draft.budgetPerPersonCentimes
@@ -32,7 +31,6 @@ export function BudgetSelector() {
   const updateDraft = useOutingStore((s) => s.updateDraft);
 
   const dict = dictionaries[locale];
-  const cityName = city?.name ?? "Maroc";
 
   const currentMad = centimesToMad(budgetPerPersonCentimes);
   const totalGroupMad = centimesToMad(
@@ -44,66 +42,61 @@ export function BudgetSelector() {
   );
 
   const handleMadChange = (mad: number) => {
-    const clamped = Math.min(2000, Math.max(MIN_MAD, Math.round(mad)));
+    const clamped = Math.min(5000, Math.max(MIN_MAD, Math.round(mad)));
     updateDraft({ budgetPerPersonCentimes: madToCentimes(clamped) });
   };
 
   return (
     <div className="space-y-6">
-      <OpenUIAIPrompt text={dict.budgetStep.aiHint(cityName)} />
-
-      <motion.div
-        initial={{ opacity: 0, filter: "blur(10px)", x: 18 }}
-        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-        transition={{ duration: 0.36, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
-        className="space-y-2.5"
-      >
-        <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.025em] text-foreground sm:text-[48px] lg:text-[54px]">
-          {dict.budgetStep.titlePrefix}{" "}
-          <span className="text-accent">{dict.budgetStep.titleHighlight}</span>
-        </h1>
-        <p className="text-[16px] leading-relaxed text-muted sm:text-[18px]">
-          {dict.budgetStep.subtitle}
-        </p>
-      </motion.div>
+      <OpenUIHeading
+        prefix={dict.budgetStep.titlePrefix}
+        highlight={dict.budgetStep.titleHighlight}
+        subtitle={dict.budgetStep.subtitle}
+      />
 
       {/* Main Slider Card */}
-      <BeamSurface rounded="2xl">
-        <div className="space-y-5 px-5 py-6">
-          <div className="flex items-center justify-between gap-3 text-xs font-medium text-muted">
-            <span>{MIN_MAD} DH</span>
-            <span className="rounded-full bg-selected px-3 py-1 text-xs font-bold text-accent">
-              {currentMad} DH
-            </span>
-            <span>{MAX_MAD} DH</span>
-          </div>
+      <motion.div
+        initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
+        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
+        transition={{ duration: 0.34, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <BeamSurface rounded="2xl">
+          <div className="space-y-5 px-5 py-6">
+            <div className="flex items-center justify-between gap-3 text-xs font-medium text-muted">
+              <span>{MIN_MAD} DH</span>
+              <span className="rounded-full bg-selected px-3 py-1 text-xs font-bold text-accent">
+                {currentMad} DH
+              </span>
+              <span>{MAX_MAD}+ DH</span>
+            </div>
 
-          <div className="relative flex items-center">
-            <input
-              type="range"
-              min={MIN_MAD}
-              max={MAX_MAD}
-              step={10}
-              value={Math.min(MAX_MAD, currentMad)}
-              onChange={(e) => handleMadChange(Number(e.target.value))}
-              aria-label="Budget par personne en dirhams"
-              className="h-2 w-full cursor-pointer appearance-none rounded-full bg-border accent-accent"
-              style={{
-                background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${sliderPercent}%, var(--border) ${sliderPercent}%, var(--border) 100%)`,
-              }}
-            />
-          </div>
+            <div className="relative flex items-center">
+              <input
+                type="range"
+                min={MIN_MAD}
+                max={MAX_MAD}
+                step={10}
+                value={Math.min(MAX_MAD, currentMad)}
+                onChange={(e) => handleMadChange(Number(e.target.value))}
+                aria-label="Budget par personne en dirhams"
+                className="h-2 w-full cursor-pointer appearance-none rounded-full bg-border accent-accent"
+                style={{
+                  background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${sliderPercent}%, var(--border) ${sliderPercent}%, var(--border) 100%)`,
+                }}
+              />
+            </div>
 
-          <div className="flex items-baseline justify-center gap-2">
-            <span className="text-[34px] font-bold tabular-nums tracking-tight text-foreground">
-              {currentMad} DH
-            </span>
-            <span className="text-sm font-medium text-muted">
-              {dict.budgetStep.perPersonSuffix}
-            </span>
+            <div className="flex items-baseline justify-center gap-2">
+              <span className="text-[36px] font-bold tabular-nums tracking-tight text-foreground">
+                <RollingNumber value={currentMad} /> DH
+              </span>
+              <span className="text-sm font-medium text-muted">
+                {dict.budgetStep.perPersonSuffix}
+              </span>
+            </div>
           </div>
-        </div>
-      </BeamSurface>
+        </BeamSurface>
+      </motion.div>
 
       {/* Presets */}
       <div className="grid grid-cols-1 gap-3 min-[400px]:grid-cols-3">
@@ -124,7 +117,7 @@ export function BudgetSelector() {
                     active ? "text-accent" : "text-muted"
                   )}
                 />
-                <span className="text-[15px] font-semibold text-foreground">
+                <span className="whitespace-nowrap text-[15px] font-semibold text-foreground">
                   {dict.budgetStep.presets[preset.id]}
                 </span>
                 {active && (

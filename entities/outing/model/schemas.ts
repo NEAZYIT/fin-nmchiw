@@ -7,7 +7,7 @@ export const PreferencesSchema = z.object({
     countryCode: z.literal("MA"),
   }),
   group: z.enum(["solo", "couple", "friends", "family"]),
-  people: z.number().int().min(1).max(10),
+  people: z.number().int().min(1).max(99),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startTime: z.string().regex(/^\d{2}:\d{2}$/),
   timeZone: z.literal("Africa/Casablanca"),
