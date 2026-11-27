@@ -1,7 +1,7 @@
 "use client";
 
-import { motion } from "motion/react";
-import { memo, type ReactNode } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { memo, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 interface StreamingTextProps {
   text: string;
@@ -64,7 +64,7 @@ function renderInlineFormatting(
     const words = token.split(" ").filter(Boolean);
     return words.map((w, wIdx) => (
       <StreamedWord
-        key={`w-${tIdx}-${wIdx}-${w}`}
+        key={`w-${tIdx}-${wIdx}`}
         word={w}
         animateIn={animateWords}
       />
@@ -82,7 +82,21 @@ export function StreamingText({
   isStreaming = false,
   className = "",
 }: StreamingTextProps) {
-  const lines = text.split("\n");
+  const reducedMotion = useReducedMotion();
+  const [visibleLength, setVisibleLength] = useState(0);
+  const reveal = isStreaming && !reducedMotion;
+
+  const showNextWord = useEffectEvent(() => setVisibleLength((previous) => {
+    const remaining = text.slice(previous);
+    const word = remaining.match(/^\s*\S+\s*/);
+    return word ? previous + word[0].length : text.length;
+  }));
+  useEffect(() => {
+    if (!reveal) return;
+    const timer = window.setInterval(() => showNextWord(), 35);
+    return () => window.clearInterval(timer);
+  }, [reveal]);
+  const lines = (reveal ? text.slice(0, visibleLength) : text).split("\n");
 
   return (
     <div className={`space-y-1.5 leading-relaxed ${className}`}>
@@ -93,7 +107,7 @@ export function StreamingText({
         if (trimmed.startsWith("### ")) {
           return (
             <h3 key={`h-${idx}`} className="text-[15px] font-bold text-foreground">
-              {renderInlineFormatting(trimmed.slice(4), isStreaming)}
+              {renderInlineFormatting(trimmed.slice(4), reveal)}
             </h3>
           );
         }
@@ -102,14 +116,14 @@ export function StreamingText({
           return (
             <div key={`li-${idx}`} className="flex items-start gap-2 pl-1">
               <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-              <p className="flex-1">{renderInlineFormatting(trimmed.slice(2), isStreaming)}</p>
+              <p className="flex-1">{renderInlineFormatting(trimmed.slice(2), reveal)}</p>
             </div>
           );
         }
 
         return (
           <p key={`p-${idx}`}>
-            {renderInlineFormatting(trimmed, isStreaming)}
+            {renderInlineFormatting(trimmed, reveal)}
             {isStreaming && idx === lines.length - 1 && (
               <span className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-full bg-gradient-to-t from-accent to-accent/30 align-middle" />
             )}

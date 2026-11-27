@@ -12,6 +12,7 @@ const RequestSchema = z.object({
   preferences: PreferencesSchema,
   currentPlan: PlanSchema.nullable().optional(),
   instruction: z.string().max(600).optional(),
+  replacePlaceId: z.string().max(100).optional(),
   locale: z.enum(["fr", "darija"]).default("fr"),
 });
 
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
   }
 
   const env = getServerEnv();
-  const runId = `run-${Date.now()}`;
+  const runId = crypto.randomUUID();
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -41,6 +42,7 @@ export async function POST(req: Request) {
       const emit = (
         partial: Omit<ActivityEvent, "runId" | "sequence" | "timestamp">
       ) => {
+        if (req.signal.aborted) return;
         sequence += 1;
         const event: ActivityEvent = {
           runId,
@@ -67,17 +69,25 @@ export async function POST(req: Request) {
           preferences: parsed.data.preferences,
           currentPlan: parsed.data.currentPlan,
           instruction: parsed.data.instruction,
+          replacePlaceId: parsed.data.replacePlaceId,
           locale: parsed.data.locale,
           signal: timeoutController.signal,
           emit,
         });
-      } catch (err) {
-        emit({
+      } catch (error) {
+        if (!req.signal.aborted) {
+          const status = (error as { statusCode?: unknown } | null)?.statusCode;
+          console.warn("[outing] run failed", {
+            runId,
+            category: timeoutController.signal.aborted ? "timeout" : error instanceof Error ? error.name : "unknown",
+            upstreamStatus: typeof status === "number" ? status : undefined,
+          });
+        }
+        if (!req.signal.aborted) emit({
           type: "run.failed",
-          label:
-            err instanceof Error
-              ? err.message
-              : "Une erreur est survenue pendant la préparation.",
+          label: parsed.data.locale === "darija"
+            ? "ما قدرناش نوجدو الخرجة دابا. عاود جرّب من بعد."
+            : "Le service de planification est momentanément indisponible. Réessayez dans un instant.",
         });
       } finally {
         clearTimeout(timeoutId);

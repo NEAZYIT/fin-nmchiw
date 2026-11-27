@@ -3,30 +3,17 @@
 import { AlertCircle, RotateCcw } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  PlanCommittedPayload,
-  Preferences,
-  WebSearchStepPayload,
-} from "@/entities/outing";
-import {
-  BoardTaskList,
-  BoardWebSearch,
-  type WebSearchResultItem,
-} from "@/features/ai-activity";
-import {
-  buildMockPlan,
-  getMockPrepTasks,
-  type MockSearchStep,
-} from "@/shared/api/fixtures/mock-outing";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ActivityEvent, PlanCommittedPayload, Preferences } from "@/entities/outing";
+import { BoardTaskList } from "@/features/ai-activity";
 import { streamOutingRun } from "@/shared/api/outing-stream";
 import { dictionaries } from "@/shared/i18n";
 import { centimesToMad } from "@/shared/lib/money";
 import { resolveDayPresetDate } from "@/shared/lib/time";
 import { useOutingStore } from "@/shared/store";
 import { Button } from "@/shared/ui";
-import { AIPresenceIndicator } from "@/shared/ui/ai-presence";
-import { OpenUIHeading } from "@/shared/ui/openui";
+import { StreamingText } from "@/shared/ui/streaming-text";
+import { OpenUIHeading, OutingOpenUIRenderer } from "@/shared/ui/openui";
 import { Header } from "@/widgets/header";
 
 export function PreparingView() {
@@ -38,11 +25,9 @@ export function PreparingView() {
 
   const dict = dictionaries[locale];
   const cityName = draft.city?.name ?? "Tanger";
-  const tasks = useMemo(() => getMockPrepTasks(locale, cityName), [locale, cityName]);
-
-  const [activeTaskIndex, setActiveTaskIndex] = useState(0);
-  const [searchSteps, setSearchSteps] = useState<MockSearchStep[]>([]);
-  const [results, setResults] = useState<WebSearchResultItem[]>([]);
+  const [events, setEvents] = useState<ActivityEvent[]>([]);
+  const [text, setText] = useState("");
+  const [openui, setOpenui] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isRunning, setIsRunning] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
@@ -70,11 +55,14 @@ export function PreparingView() {
 
     setErrorMsg(null);
     setIsRunning(true);
-    setActiveTaskIndex(0);
-    setSearchSteps([]);
-    setResults([]);
+    setEvents([]);
+    setText("");
+    setOpenui("");
 
-    let capturedOpenUI: string | undefined;
+    let capturedOpenUI = "";
+    const trail: ActivityEvent[] = [];
+    let committed: PlanCommittedPayload | undefined;
+    const failure = locale === "darija" ? "ما قدرناش نوجدو الخرجة دابا." : "Impossible de préparer la sortie pour le moment.";
 
     try {
       await streamOutingRun({
@@ -83,86 +71,40 @@ export function PreparingView() {
         locale,
         signal: controller.signal,
         onEvent: (event) => {
-          if (event.type === "openui.delta" && event.payload) {
-            const p = event.payload as { openui?: string };
-            if (p.openui) capturedOpenUI = p.openui;
-          }
-
-          if (event.type === "task.started" && event.taskId) {
-            const idx = tasks.findIndex((t) => t.id === event.taskId);
-            if (idx !== -1) setActiveTaskIndex(idx);
-          }
-
-          if (event.type === "task.completed" && event.taskId) {
-            const idx = tasks.findIndex((t) => t.id === event.taskId);
-            if (idx !== -1) setActiveTaskIndex(idx + 1);
-          }
-
-          if (event.type === "search.sources" && event.payload) {
-            const step = event.payload as WebSearchStepPayload;
-            setSearchSteps((prev) => [
-              ...prev,
-              {
-                id: step.id,
-                label: step.label,
-                query: step.query ?? step.label,
-                brand: step.brand ?? "web",
-                meta: step.meta ?? "",
-              },
-            ]);
-            if (step.sources?.length) {
-              setResults((prev) => {
-                const existing = new Set(prev.map((r) => r.url));
-                const next = step.sources!
-                  .filter((s) => !existing.has(s.url))
-                  .map((s) => ({
-                    id: s.id,
-                    title: s.title,
-                    domain: s.domain,
-                    snippet: s.snippet ?? "",
-                    url: s.url,
-                  }));
-                return [...prev, ...next];
-              });
-            }
-          }
-
-          if (event.type === "plan.committed" && event.payload) {
-            const committed = event.payload as PlanCommittedPayload;
-            setPlan(committed.plan);
-            addMessage({
-              id: `a-init-${Date.now()}`,
-              role: "assistant",
-              content: committed.summary,
-              openui: capturedOpenUI,
-              isStreaming: false,
-              createdAt: new Date().toISOString(),
-            });
-            setActiveTaskIndex(tasks.length);
-            setIsRunning(false);
-            window.setTimeout(() => {
-              router.push("/plan");
-            }, 350);
-          }
-
-          if (event.type === "run.failed") {
-            setErrorMsg(
-              event.label ?? "Impossible de préparer la sortie pour le moment."
-            );
-            setIsRunning(false);
+          if (event.type === "openui.delta") {
+            capturedOpenUI = (event.payload as { openui: string }).openui;
+            setOpenui(capturedOpenUI);
+          } else if (event.type === "text.delta") {
+            const { delta } = event.payload as { delta: string };
+            setText((previous) => previous + delta);
+          } else if (event.type === "plan.committed") {
+            committed = event.payload as PlanCommittedPayload;
+          } else {
+            trail.push(event);
+            setEvents((previous) => [...previous, event]);
+            if (event.type === "run.failed") setErrorMsg(event.label ?? failure);
           }
         },
       });
-    } catch (err) {
-      if ((err as Error).name === "AbortError") return;
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Erreur réseau pendant la préparation."
-      );
-      setIsRunning(false);
+      if (controller.signal.aborted) return;
+      if (!committed) {
+        setErrorMsg((previous) => previous ?? failure);
+        return;
+      }
+      setPlan(committed.plan);
+      setText(committed.summary);
+      addMessage({
+        id: crypto.randomUUID(), role: "assistant", content: committed.summary,
+        openui: capturedOpenUI, activity: trail,
+        createdAt: new Date().toISOString(),
+      });
+      router.push("/plan");
+    } catch {
+      if (!controller.signal.aborted) setErrorMsg(failure);
+    } finally {
+      if (!controller.signal.aborted) setIsRunning(false);
     }
-  }, [addMessage, buildPreferences, locale, router, setPlan, tasks]);
+  }, [addMessage, buildPreferences, locale, router, setPlan]);
 
   useEffect(() => {
     router.prefetch("/plan");
@@ -175,23 +117,8 @@ export function PreparingView() {
     };
   }, [router, startLiveRun]);
 
-  const handleUseFixtureFallback = () => {
-    const fallbackPlan = buildMockPlan(draft, locale);
-    setPlan(fallbackPlan);
-    router.push("/plan");
-  };
-
   const durationHours = Math.round((draft.durationMinutes || 240) / 60);
   const budgetMad = centimesToMad(draft.budgetPerPersonCentimes || 20000);
-  const activeTask =
-    tasks[Math.min(activeTaskIndex, Math.max(0, tasks.length - 1))];
-  const activeStage = isRunning ? (activeTask?.id ?? "analyze") : "ready";
-  const activeStageLabel = isRunning
-    ? (activeTask?.title ?? dict.preparingPage.thinkingLabel)
-    : dict.preparingPage.statusDone;
-  const activeStageSublabel = isRunning
-    ? (activeTask?.description ?? dict.preparingPage.thinkingLabel)
-    : dict.preparingPage.subtitle;
 
   return (
     <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
@@ -200,14 +127,6 @@ export function PreparingView() {
       <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-5 pb-12 pt-4 sm:px-10 lg:px-14">
         <div className="mb-8 flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
           <div className="space-y-4">
-            <AIPresenceIndicator
-              stage={activeStage}
-              label={activeStageLabel}
-              sublabel={activeStageSublabel}
-              isActive={isRunning}
-              size={48}
-            />
-
             <OpenUIHeading
               prefix={dict.preparingPage.titlePrefix}
               highlight={dict.preparingPage.titleHighlight}
@@ -260,44 +179,14 @@ export function PreparingView() {
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>{dict.common.retry}</span>
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleUseFixtureFallback}
-                className="rounded-full"
-              >
-                <span>Mode démonstration</span>
-              </Button>
             </div>
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-6">
-            <BoardTaskList
-              title={dict.preparingPage.taskListTitle}
-              tasks={tasks}
-              activeIndex={activeTaskIndex}
-              labels={{
-                done: dict.preparingPage.statusDone,
-                running: dict.preparingPage.statusRunning,
-                pending: dict.preparingPage.statusPending,
-              }}
-            />
-          </div>
-
-          <div className="lg:col-span-6">
-            <BoardWebSearch
-              title={dict.preparingPage.webSearchTitle}
-              sourcesLabel={dict.preparingPage.sourcesTitle}
-              thinkingLabel={dict.preparingPage.thinkingLabel}
-              steps={searchSteps}
-              revealedCount={results.length}
-              results={results}
-              isThinking={isRunning}
-            />
-          </div>
+        <div className="w-full max-w-3xl space-y-4">
+          <BoardTaskList events={events} running={isRunning} waiting={!text} locale={locale} />
+          {text && <StreamingText text={text} isStreaming={isRunning} />}
+          {openui && <OutingOpenUIRenderer response={openui} isStreaming={isRunning} />}
         </div>
 
         <div className="mt-6 flex justify-start">

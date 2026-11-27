@@ -18,7 +18,7 @@ import {
   searchTinyFish,
 } from "@/shared/api/providers";
 import { resolvePlaceImage } from "@/shared/api/providers/place-image.server";
-import { MOROCCAN_CITIES } from "@/shared/config/cities";
+import { normalizeCityName } from "@/shared/config/city-search";
 import { getServerEnv } from "@/shared/config/env.server";
 import type { Locale } from "@/shared/i18n";
 import { calculateGroupBudgetCentimes } from "@/shared/lib/money";
@@ -62,15 +62,19 @@ const CandidateStopSchema = z.object({
 
 const CandidateItinerarySchema = z.object({
   summary: z.string().min(1),
+  transportMaxMadPerPerson: z.number().int().nonnegative().nullable().optional()
+    .describe("Estimated total paid transport per person between stops; null if unknown. Use zero for a walkable route."),
   stops: z.array(CandidateStopSchema).min(2).max(5),
 });
 
 interface RunOptions {
   runId: string;
   mode: "generate" | "revise";
+  repairHint?: string;
   preferences: Preferences;
   currentPlan?: Plan | null;
   instruction?: string;
+  replacePlaceId?: string;
   locale: Locale;
   signal: AbortSignal;
   emit: (event: Omit<ActivityEvent, "runId" | "sequence" | "timestamp">) => void;
@@ -84,7 +88,7 @@ async function runWithModelFallback<T>(
   try {
     return await fn(primary);
   } catch (err) {
-    if (fallback && fallback !== primary) {
+    if (fallback && fallback !== primary && !(err instanceof Error && err.name === "AbortError")) {
       return await fn(fallback);
     }
     throw err;
@@ -94,23 +98,35 @@ async function runWithModelFallback<T>(
 export async function runOutingOrchestrator(options: RunOptions): Promise<void> {
   const {
     mode,
-    preferences,
+    preferences: initialPreferences,
     currentPlan,
     instruction,
     locale,
     signal,
     emit,
   } = options;
+  const budgetRequest = /(?:budget|ميزانية|نقص|أرخص|moins cher|cheaper|plafond)/i.test(instruction ?? "")
+    ? instruction?.match(/(\d{1,5})\s*(?:DH|MAD|dirhams?|درهم)/i)
+    : null;
+  const preferences = budgetRequest && Number(budgetRequest[1]) > 0
+    ? { ...initialPreferences, budgetPerPersonCentimes: Number(budgetRequest[1]) * 100 }
+    : initialPreferences;
   const env = getServerEnv();
-  const fallbackModel =
-    process.env.GEMINI_FALLBACK_MODEL ?? "gemini-3.1-flash-lite";
+  const fallbackModel = env.GEMINI_FALLBACK_MODEL;
+  const thinkingOptions = (modelId: string) => ({
+    google: { thinkingConfig: modelId.startsWith("gemini-3") ? { thinkingLevel: "minimal" } : { thinkingBudget: 0 } },
+  });
 
   const cityName = preferences.city.name;
+  const replacePlace = currentPlan?.places.find((place) => place.id === options.replacePlaceId);
+  const replacementPrompt = replacePlace
+    ? `Replace only ${replacePlace.name}. Keep these other stops: ${currentPlan?.places.filter((place) => place.id !== replacePlace.id).map((place) => place.name).join(", ")}.`
+    : "";
   const isDarija = locale === "darija";
   const collectedSources = new Map<string, Source>();
   let sourceCounter = 0;
   let searchCallCount = 0;
-  let geocodeCallCount = 0;
+  let fetchCallCount = 0;
 
   emit({
     type: "run.started",
@@ -150,7 +166,7 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
           return { results: [], note: "Search budget reached" };
         }
         searchCallCount += 1;
-        const toolCallId = `search-${searchCallCount}`;
+        const toolCallId = `search-${options.repairHint ? "repair-" : ""}${searchCallCount}`;
         emit({
           type: "tool.started",
           taskId: "search",
@@ -241,13 +257,13 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
         url: z.string().url(),
       }),
       execute: async ({ url }) => {
-        const toolCallId = `fetch-${Date.now()}`;
+        const toolCallId = `fetch-${options.repairHint ? "repair-" : ""}${++fetchCallCount}`;
         emit({
           type: "tool.started",
           taskId: "search",
           toolCallId,
           agent: "Discovery",
-          label: `Fetch ${new URL(url).hostname}`,
+          label: `${isDarija ? "كنقراو" : "Lecture de"} ${new URL(url).hostname}`,
         });
         try {
           const fetched = await fetchTinyFish([url]);
@@ -300,8 +316,13 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
         maxRetries: 0,
         abortSignal: signal,
         system: systemPrompt,
-        prompt: userPrompt,
+        prompt: `${userPrompt}
+The budget is an all-in per-person cap including inter-stop transport. Prefer two or more nearby walkable stops in the same neighborhood, especially with a low budget. Keep travel time within the outing duration. When swapping a place, preserve the other stops where possible and choose a nearby replacement; never return the place the user asked to replace. If paid transport is unavoidable, include a realistic per-person upper estimate grounded in search, or null if unknown. ${replacementPrompt} ${options.repairHint ?? ""}`,
         tools: discoveryTools,
+        providerOptions: thinkingOptions(modelId),
+        prepareStep: ({ stepNumber }) => stepNumber >= Math.min(3, env.MAX_AGENT_STEPS - 1)
+          ? { activeTools: [], toolChoice: "none" }
+          : {},
         output: Output.object({ schema: CandidateItinerarySchema }),
         stopWhen: stepCountIs(env.MAX_AGENT_STEPS),
       }),
@@ -316,6 +337,10 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
   });
 
   const candidate = aiResult.output;
+  if (replacePlace && candidate?.stops.some((stop) => normalizeCityName(stop.name) === normalizeCityName(replacePlace.name))) {
+    if (options.repairHint) throw new Error("Requested place was not replaced");
+    return runOutingOrchestrator({ ...options, repairHint: `Remove ${replacePlace.name} entirely and suggest a different place.` });
+  }
   if (!candidate || candidate.stops.length === 0) {
     throw new Error("AI did not return a valid structured itinerary");
   }
@@ -328,13 +353,9 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     label: isDarija ? "تحديد المواقع في الخريطة" : "Géolocalisation des lieux",
   });
 
-  const cityMeta =
-    MOROCCAN_CITIES.find((c) => c.id === preferences.city.id) ?? MOROCCAN_CITIES[0];
   const nowIso = new Date().toISOString();
   const sourcesList = Array.from(collectedSources.values());
 
-  const places: Place[] = [];
-  const stops: Stop[] = [];
 
   const IMAGE_BATCH_TIMEOUT_MS = 6000;
   const imageAbortController = new AbortController();
@@ -348,31 +369,27 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     imageAbortController.abort(new Error("Place image resolution timed out"));
   }, IMAGE_BATCH_TIMEOUT_MS);
 
-  const resolvedImagesPromise = Promise.all(
-    candidate.stops.map((item) =>
+  const imagePromises = candidate.stops.map((item) =>
       resolvePlaceImage({
         name: item.name,
         city: cityName,
         sourceUrls: item.sourceUrls,
         signal: imageAbortController.signal,
       }).catch(() => ({ imageUrl: null, attribution: null }))
-    )
-  );
+    );
 
-  try {
-    for (let i = 0; i < candidate.stops.length; i++) {
-      const item = candidate.stops[i];
+  const resolved = await Promise.all(candidate.stops.map(async (item, i) => {
       const placeId = `place-${i + 1}`;
       let lat: number | null = null;
       let lon: number | null = null;
       let address: string | null = `${cityName}, Maroc`;
 
-      if (geocodeCallCount < env.MAX_GEOCODE_CALLS_PER_RUN) {
-        geocodeCallCount += 1;
+      if (i < env.MAX_GEOCODE_CALLS_PER_RUN) {
         try {
           const matches = await geocodeMorocco({
             text: `${item.searchQueryForAddress}, ${cityName}`,
             size: 1,
+            signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
           });
           if (matches[0]) {
             lat = matches[0].latitude;
@@ -403,7 +420,7 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
             ? [sourcesList[i].id]
             : [];
 
-      places.push({
+      const place: Place = {
         id: placeId,
         name: item.name,
         category: item.category,
@@ -424,29 +441,23 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
           sourceIds: finalSourceIds,
         },
         sourceIds: finalSourceIds,
-      });
+      };
 
-      stops.push({
+      const stop: Stop = {
         id: `stop-${i + 1}`,
         placeId,
         startsAt: item.startsAt,
         endsAt: item.endsAt,
-        travelFromPreviousMinutes: i === 0 ? 0 : 10,
-      });
-    }
-
-    const resolvedImages = await resolvedImagesPromise;
-    for (let i = 0; i < places.length; i++) {
-      places[i] = {
-        ...places[i],
-        imageUrl: resolvedImages[i]?.imageUrl ?? null,
-        imageAttribution: resolvedImages[i]?.attribution ?? null,
+        travelFromPreviousMinutes: i === 0 ? 0 : null,
       };
-    }
-  } finally {
+      return { place, stop };
+  }));
+  const places = resolved.map(({ place }) => place);
+  const stops = resolved.map(({ stop }) => stop);
+  void Promise.all(imagePromises).finally(() => {
     clearTimeout(imageTimeoutId);
     signal.removeEventListener("abort", onSignalAbort);
-  }
+  });
 
   emit({
     type: "task.completed",
@@ -462,11 +473,11 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     label: isDarija ? "حساب الميزانية" : "Calcul du budget",
   });
 
-  const minPerPersonCentimes = places.reduce(
+  const stopsMin = places.reduce(
     (sum, p) => sum + (p.cost.minCentimes ?? 0),
     0
   );
-  const maxPerPersonCentimes = places.reduce(
+  const stopsMax = places.reduce(
     (sum, p) => sum + (p.cost.maxCentimes ?? p.cost.minCentimes ?? 0),
     0
   );
@@ -496,12 +507,16 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     durationSeconds: null,
   };
 
-  if (resolvedCoords.length >= 2) {
+  let walks = false;
+  let segmentTimes: number[] = [];
+  if (resolvedCoords.length >= 2 && resolvedCoords.length === places.length) {
     try {
-      const orsRoute = await getRouteMorocco({
-        coordinates: resolvedCoords,
-        profile: "driving-car",
-      });
+      let orsRoute = await getRouteMorocco({ coordinates: resolvedCoords, profile: "foot-walking", signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]) });
+      walks = orsRoute.durationSeconds <= preferences.durationMinutes * 60 * 0.25;
+      if (!walks) {
+        orsRoute = await getRouteMorocco({ coordinates: resolvedCoords, profile: "driving-car", signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]) });
+      }
+      segmentTimes = orsRoute.segmentSeconds;
       route = {
         status: "verified",
         geometry: orsRoute.geometry,
@@ -511,20 +526,63 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     } catch {
       // Keep route unavailable rather than fabricating
     }
-  } else if (cityMeta) {
-    route = {
-      status: "unavailable",
-      geometry: null,
-      distanceMeters: null,
-      durationSeconds: null,
-    };
   }
 
-  emit({
-    type: "task.completed",
-    taskId: "route",
-    agent: "Planner",
+  emit({ type: "task.completed", taskId: "route", agent: "Planner" });
+
+  stops.forEach((stop, index) => {
+    const seconds = segmentTimes[index - 1];
+    if (seconds !== undefined) stop.travelFromPreviousMinutes = Math.ceil(seconds / 60);
   });
+
+  const clockMinutes = (clock: string) => {
+    const [hours, minutes] = clock.split(":").map(Number);
+    return hours * 60 + minutes;
+  };
+  const outingStart = clockMinutes(preferences.startTime);
+  const elapsed = (clock: string) => (clockMinutes(clock) - outingStart + 1440) % 1440;
+  const impossibleSchedule = stops.some((stop, index) => {
+    const previous = stops[index - 1];
+    return elapsed(stop.endsAt) > preferences.durationMinutes
+      || elapsed(stop.endsAt) <= elapsed(stop.startsAt)
+      || (previous && elapsed(stop.startsAt) < elapsed(previous.endsAt) + (stop.travelFromPreviousMinutes ?? 0));
+  });
+
+  const transportMad = walks ? 0 : candidate.transportMaxMadPerPerson || null;
+  const maxPerPersonCentimes = stopsMax + (transportMad ?? 0) * 100;
+  const minPerPersonCentimes = stopsMin;
+  const exceedsBudget = maxPerPersonCentimes > preferences.budgetPerPersonCentimes;
+  const travelHigh = !walks;
+  if (!options.repairHint && !signal.aborted && (exceedsBudget || impossibleSchedule || (travelHigh && route.status === "verified"))) {
+    emit({ type: "task.started", taskId: "repair", agent: "Planner",
+      label: isDarija ? "كنقلبو على بلايص أقرب وأرخص" : "Recherche d’un parcours plus proche et moins cher" });
+    imageAbortController.abort();
+    return runOutingOrchestrator({
+      ...options,
+      repairHint: `Revise your earlier proposal. Avoid this combination: ${places.map((p) => p.name).join(", ")}. It cost up to ${maxPerPersonCentimes / 100} MAD/person or required too much travel. Find a different, cheaper combination near one landmark, prioritize walking and free activities, and include transfer time in the schedule.`,
+    });
+  }
+  if (options.repairHint) emit({ type: "task.completed", taskId: "repair", agent: "Planner" });
+
+  emit({ type: "task.started", taskId: "itinerary", agent: "Planner",
+    label: isDarija ? "كنوجدو البرنامج" : "Assemblage de l’itinéraire" });
+
+  const warnings: string[] = [];
+  if (transportMad === null) warnings.push(isDarija
+    ? "ثمن التنقل ما تأكدش وما داخلش فالمجموع."
+    : "Le coût du transport reste inconnu et est exclu du total.");
+  if (route.status === "unavailable") warnings.push(isDarija
+    ? "ما قدرناش نأكدو المسار بين البلايص."
+    : "Le trajet entre les lieux n’a pas pu être vérifié.");
+  if (travelHigh && route.status === "verified") warnings.push(isDarija
+    ? "المسار يقدر يحتاج تنقل بالسيارة."
+    : "Le parcours peut nécessiter un trajet en voiture.");
+  if (impossibleSchedule) warnings.push(isDarija
+    ? "الوقت ديال بعض البلايص والتنقل محتاج يتبدل."
+    : "Les horaires de certains arrêts et trajets doivent être ajustés.");
+  if (exceedsBudget) warnings.push(isDarija
+    ? "هاد الاقتراح يقدر يفوت الميزانية."
+    : "Cette proposition peut dépasser votre budget.");
 
   const plan: Plan = PlanSchema.parse({
     id: currentPlan?.id ?? `plan-${Date.now()}`,
@@ -536,9 +594,9 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     transport: [
       {
         minCentimes: 0,
-        maxCentimes: 2000,
+        maxCentimes: transportMad === null ? null : transportMad * 100,
         basis: "per_person",
-        status: "estimated",
+        status: transportMad === null ? "unknown" : "estimated",
         sourceIds: [],
       },
     ],
@@ -553,43 +611,16 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
         maxPerPersonCentimes,
         preferences.people
       ),
-      status:
-        maxPerPersonCentimes <= preferences.budgetPerPersonCentimes
-          ? "within_estimate"
-          : "over_estimate",
+      status: exceedsBudget ? "over_estimate" : transportMad === null ? "uncertain" : "within_estimate",
     },
     route,
     mode: "live",
-    warnings:
-      resolvedCoords.length < places.length
-        ? [
-            isDarija
-              ? "بعض البلايص ما تقدرناش نحددو الإحداثيات ديالها بدقة."
-              : "Certains lieux n'ont pas pu être géolocalisés avec précision.",
-          ]
-        : [],
+    warnings,
     generatedAt: nowIso,
   });
 
-  // Build validated OpenUI Lang program from canonical Plan
-  const openUILines = [
-    `root = OutingSummary(${JSON.stringify(
-      isDarija ? `ملخص الخرجة في ${cityName}` : `Aperçu à ${cityName}`
-    )}, [budget, ${places.map((_, idx) => `p${idx}`).join(", ")}${
-      sourcesList.length > 0 ? ", sources" : ""
-    }, actions])`,
-    `budget = BudgetSummary(${Math.round(maxPerPersonCentimes / 100)}, ${Math.round(
-      (plan.budget.maxGroupCentimes ?? 0) / 100
-    )}, ${preferences.people}, ${JSON.stringify(
-      plan.budget.status === "within_estimate"
-        ? isDarija
-          ? "في الميزانية"
-          : "Dans le budget"
-        : isDarija
-          ? "فوق الميزانية"
-          : "Au-dessus du budget"
-    )})`,
-    ...places.map((p, idx) => {
+  const title = isDarija ? `ملخص الخرجة في ${cityName}` : `Aperçu à ${cityName}`;
+  const placeLine = (p: Place, idx: number) => {
       const costStr =
         p.cost.maxCentimes === 0
           ? isDarija
@@ -602,7 +633,41 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
       )}, ${JSON.stringify(p.address ?? cityName)}, ${JSON.stringify(costStr)}, ${JSON.stringify(
         p.reason
       )}${imageArg})`;
-    }),
+  };
+
+  const publishCards = (cards: string[], other: string[] = [], refs: string[] = []) => {
+    const ids = [...cards.map((_, idx) => `p${idx}`), ...refs];
+    emit({ type: "openui.delta", payload: {
+      openui: [`root = OutingSummary(${JSON.stringify(title)}, [${ids.join(", ")}])`, ...cards, ...other].join("\n"),
+    } });
+  };
+
+  const cardStream = (async () => {
+    const cards: string[] = [];
+    for (const [idx, place] of plan.places.entries()) {
+      cards.push(placeLine(place, idx));
+      publishCards(cards);
+      const image = await imagePromises[idx];
+      if (image?.imageUrl) {
+        place.imageUrl = image.imageUrl;
+        place.imageAttribution = image.attribution;
+        cards[idx] = placeLine(place, idx);
+        publishCards(cards);
+      }
+    }
+    const gallery = plan.places.filter((place) => place.imageUrl);
+    const extra = [
+    `budget = BudgetSummary(${Math.round(maxPerPersonCentimes / 100)}, ${Math.round(
+      (plan.budget.maxGroupCentimes ?? 0) / 100
+    )}, ${preferences.people}, ${JSON.stringify(
+      plan.budget.status === "within_estimate"
+        ? isDarija
+          ? "في الميزانية"
+          : "Dans le budget"
+        : plan.budget.status === "uncertain"
+          ? (isDarija ? "التنقل ما تأكدش" : "Transport à confirmer")
+          : (isDarija ? "فوق الميزانية" : "Au-dessus du budget")
+    )})`,
     ...(sourcesList.length > 0
       ? [
           `sources = SourceGroup(${JSON.stringify(
@@ -617,32 +682,34 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     `actions = ActionChips(${JSON.stringify(
       isDarija
         ? [
-            { label: "أرخص شوية", prompt: "أرخص شوية (100 درهم)" },
+            { label: "أرخص شوية", prompt: "أرخص شوية وخلي البلايص قراب" },
             { label: "زيد نشاط", prompt: "زيد نشاط آخر" },
           ]
         : [
-            { label: "Moins cher", prompt: "Moins cher (100 DH)" },
+            { label: "Moins cher", prompt: "Réduis le coût total et garde les lieux proches" },
             { label: "Ajouter une activité", prompt: "Ajouter une activité" },
           ]
     )})`,
-  ];
+      ...(gallery.length > 1 ? [`photos = PhotoCarousel(${JSON.stringify(gallery.map((place) => ({ url: place.imageUrl, name: place.name })))})`] : []),
+    ];
+    publishCards(cards, extra, ["budget", ...(sourcesList.length ? ["sources"] : []), "actions", ...(gallery.length > 1 ? ["photos"] : [])]);
+    emit({ type: "task.completed", taskId: "itinerary", agent: "Planner" });
+  })();
 
-  emit({
-    type: "openui.delta",
-    payload: { openui: openUILines.join("\n") },
-  });
-
-  // Stream real Gemini text deltas for the user-facing response
   let streamedSummary = "";
   try {
-    const textStream = streamText({
-      model: getGeminiModel(env.GEMINI_MODEL),
+    await runWithModelFallback(async (modelId) => {
+      let streamError: unknown;
+      const textStream = streamText({
+      model: getGeminiModel(modelId),
+      providerOptions: thinkingOptions(modelId),
+      onError: ({ error }) => { streamError = error; },
       maxRetries: 0,
       abortSignal: signal,
       system: isDarija
         ? "Write 2 concise, warm sentences in Moroccan Darija summarizing the validated itinerary. Mention only the provided places."
         : "Write 2 concise, natural sentences in French summarizing the validated itinerary. Mention only the provided places.",
-      prompt: `City: ${cityName}. Places: ${places.map((p) => p.name).join(", ")}. Total max per person: ${Math.round(maxPerPersonCentimes / 100)} MAD. Base summary: ${candidate.summary}`,
+      prompt: `City: ${cityName}. Places: ${places.map((p) => p.name).join(", ")}. Total max per person: ${Math.round(maxPerPersonCentimes / 100)} MAD. Base summary: ${candidate.summary}. Warnings: ${warnings.join(" ")}. Never claim transport is included if its cost is unknown.`,
     });
 
     for await (const delta of textStream.textStream) {
@@ -652,11 +719,19 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
         payload: { delta },
       });
     }
+      if ((streamError || !streamedSummary.trim()) && !streamedSummary.trim() && !signal.aborted) {
+        throw streamError ?? new Error("Empty Gemini stream");
+      }
+    }, env.GEMINI_MODEL, fallbackModel);
   } catch {
-    // Fall back to candidate.summary if secondary stream fails
+    const notice = isDarija ? "ها تفاصيل الخرجة. ما قدرناش نكمّلو الملخص دابا." : "Voici les détails de votre sortie. Le résumé est momentanément indisponible.";
+    streamedSummary ||= notice;
+    emit({ type: "text.delta", payload: { delta: notice } });
   }
 
-  const finalSummary = streamedSummary.trim() || candidate.summary;
+  await cardStream;
+  signal.throwIfAborted();
+  const finalSummary = [streamedSummary.trim() || candidate.summary, ...warnings].join("\n\n");
 
   emit({
     type: "plan.committed",

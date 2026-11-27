@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const ServerEnvSchema = z.object({
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1, "GOOGLE_GENERATIVE_AI_API_KEY is required"),
+  GEMINI_FALLBACK_MODEL: z.string().default("gemini-3.1-flash-lite"),
   GEMINI_MODEL: z.string().default("gemini-2.5-flash-lite"),
   TINYFISH_API_KEY: z.string().min(1, "TINYFISH_API_KEY is required"),
   TINYFISH_SEARCH_URL: z.string().url().default("https://api.search.tinyfish.ai"),

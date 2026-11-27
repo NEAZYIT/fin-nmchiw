@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { Plan, Preferences } from "@/entities/outing";
+import type { ActivityEvent, Plan, Preferences } from "@/entities/outing";
 import type { Locale } from "@/shared/i18n";
 
 export type ThemeMode = "light" | "dark";
@@ -23,6 +23,7 @@ export interface ChatMessageItem {
   role: "user" | "assistant";
   content: string;
   openui?: string;
+  activity?: ActivityEvent[];
   isStreaming?: boolean;
   createdAt: string;
 }

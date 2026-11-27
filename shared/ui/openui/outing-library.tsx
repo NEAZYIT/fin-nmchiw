@@ -26,6 +26,7 @@ function PlaceCardThumb({
       <img
         src={imageUrl}
         alt={name}
+        loading="lazy"
         onError={() => setFailedUrl(imageUrl)}
         className="h-16 w-16 shrink-0 rounded-xl border border-border/60 object-cover"
       />
@@ -55,7 +56,7 @@ const OpenUIPlaceCard = defineComponent({
       <PlaceCardThumb imageUrl={props.imageUrl} name={props.name} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <p className="truncate text-sm font-bold text-foreground">{props.name}</p>
+          <p className="min-w-0 break-words text-sm font-bold text-foreground">{props.name}</p>
           <span className="shrink-0 rounded-full bg-selected px-2 py-0.5 text-[11px] font-semibold text-accent">
             {props.costLabel}
           </span>
@@ -183,11 +184,31 @@ const OpenUIOutingSummary = defineComponent({
       </p>
       <div className="space-y-2">
         {props.children.map((child, idx) => (
-          <div key={idx}>{renderNode(child)}</div>
+          <div key={idx} className="openui-arrival" style={{ animationDelay: `${Math.min(idx, 6) * 85}ms` }}>{renderNode(child)}</div>
         ))}
       </div>
     </div>
   ),
+});
+
+const OpenUIPhotoCarousel = defineComponent({
+  name: "PhotoCarousel",
+  description: "Photos of the verified itinerary stops.",
+  props: z.object({ photos: z.array(z.object({ url: z.string(), name: z.string() })) }),
+  component: ({ props }) => {
+
+    return <div className="relative">
+      <div className="flex snap-x snap-mandatory gap-2 overflow-x-auto rounded-xl [scrollbar-width:thin]"
+        tabIndex={0} aria-label="Photos">
+        {props.photos.map((photo) => <figure key={`${photo.name}:${photo.url}`} className="relative aspect-video w-4/5 shrink-0 snap-start overflow-hidden rounded-xl bg-selected sm:w-[48%]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photo.url} alt="" loading="lazy" className="size-full object-cover"
+            onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} />
+          <figcaption className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2 pt-6 text-sm font-medium text-white">{photo.name}</figcaption>
+        </figure>)}
+      </div>
+    </div>;
+  },
 });
 
 export const outingOpenUILibrary = createLibrary({
@@ -195,6 +216,7 @@ export const outingOpenUILibrary = createLibrary({
   components: [
     OpenUIOutingSummary,
     OpenUIPlaceCard,
+    OpenUIPhotoCarousel,
     OpenUIBudgetSummary,
     OpenUISourceGroup,
     OpenUIActionChips,

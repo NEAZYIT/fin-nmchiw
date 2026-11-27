@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowDown,
   ChevronRight,
   Clock,
   Coffee,
@@ -15,18 +16,17 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
+import { BoardTaskList } from "@/features/ai-activity";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import type { Place, PlanCommittedPayload } from "@/entities/outing";
+import type { ActivityEvent, Place, PlanCommittedPayload } from "@/entities/outing";
 import { LiveComposer } from "@/features/live-composer";
 import { PlaceDetailSheet } from "@/features/place-detail";
-import { buildMockPlan } from "@/shared/api/fixtures/mock-outing";
 import { streamOutingRun } from "@/shared/api/outing-stream";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import { centimesToMad } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
 import { BeamSurface, Button, StreamingText } from "@/shared/ui";
-import { AIPresenceIndicator, type AIPresenceStage } from "@/shared/ui/ai-presence";
 import { OutingOpenUIRenderer } from "@/shared/ui/openui";
 import { Header } from "@/widgets/header";
 import { MapPanel } from "@/widgets/map-panel";
@@ -102,7 +102,6 @@ export function WorkspaceView() {
   const router = useRouter();
   const locale = useOutingStore((s) => s.locale);
   const hasHydrated = useOutingStore((s) => s._hasHydrated);
-  const draft = useOutingStore((s) => s.draft);
   const plan = useOutingStore((s) => s.plan);
   const messages = useOutingStore((s) => s.messages);
   const setPlan = useOutingStore((s) => s.setPlan);
@@ -118,18 +117,30 @@ export function WorkspaceView() {
   const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
   const [detailPlaceId, setDetailPlaceId] = useState<string | null>(null);
   const [isRevising, setIsRevising] = useState(false);
-  const [revisionStatus, setRevisionStatus] = useState<string | null>(null);
-  const [revisionStage, setRevisionStage] = useState<AIPresenceStage | string>("revise");
+  const [showLatest, setShowLatest] = useState(false);
   const reviseAbortRef = useRef<AbortController | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
-
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const followsLatest = useRef(true);
   const dict = dictionaries[locale];
 
   useEffect(() => {
-    if (hasHydrated && !plan) {
-      setPlan(buildMockPlan(draft, locale));
-    }
-  }, [draft, hasHydrated, locale, plan, setPlan]);
+    if (hasHydrated && !plan) router.replace("/onboarding");
+  }, [hasHydrated, plan, router]);
+
+  useEffect(() => () => reviseAbortRef.current?.abort(), []);
+  const hasPlan = plan !== null;
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    const content = contentRef.current;
+    if (!scroller || !content) return;
+    const observer = new ResizeObserver(() => {
+      if (followsLatest.current) scroller.scrollTop = scroller.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [hasPlan]);
 
   const handleReset = () => {
     reviseAbortRef.current?.abort();
@@ -137,152 +148,62 @@ export function WorkspaceView() {
     router.push("/");
   };
 
-  const handleRevisionSubmit = async (text: string) => {
-    if (!plan || isRevising) return;
-
-    addMessage({
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: text,
-      createdAt: new Date().toISOString(),
-    });
-
-    reviseAbortRef.current?.abort();
+  const handleRevisionSubmit = async (text: string, replacePlaceId?: string) => {
+    if (!plan || reviseAbortRef.current) return;
     const controller = new AbortController();
     reviseAbortRef.current = controller;
+    const id = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const events: ActivityEvent[] = [];
+    let content = "";
+    let committed = false;
+    let failed = false;
+    const failure = locale === "darija" ? "ما قدرناش نبدلو الخرجة دابا. البرنامج السابق باقي محفوظ."
+      : "La modification est momentanément indisponible. Votre plan précédent est conservé.";
 
+    followsLatest.current = true;
+    setShowLatest(false);
     setIsRevising(true);
-    setRevisionStage("revise");
-    setRevisionStatus(
-      locale === "darija" ? "كنعدل البرنامج ديالك..." : "Mise à jour du programme..."
-    );
+    addMessage({ id: crypto.randomUUID(), role: "user", content: text, createdAt });
+    addMessage({ id, role: "assistant", content: "", activity: [], isStreaming: true, createdAt });
 
-    const assistantMsgId = `a-${Date.now() + 1}`;
-    let streamedText = "";
-    let streamedOpenUI = "";
-    let messageAdded = false;
+    const fail = (message: string) => {
+      failed = true;
+      updateMessage(id, { content: message, openui: undefined, isStreaming: false });
+    };
 
     try {
       await streamOutingRun({
-        mode: "revise",
-        preferences: plan.preferences,
-        currentPlan: plan,
-        instruction: text,
-        locale,
-        signal: controller.signal,
+        mode: "revise", preferences: plan.preferences, currentPlan: plan,
+        instruction: text, replacePlaceId, locale, signal: controller.signal,
         onEvent: (event) => {
-          if (event.taskId) {
-            setRevisionStage(event.taskId);
-          } else if (event.type === "search.sources") {
-            setRevisionStage("search");
+          if (controller.signal.aborted) return;
+          if (event.type === "openui.delta") {
+            updateMessage(id, { openui: (event.payload as { openui: string }).openui });
           } else if (event.type === "text.delta") {
-            setRevisionStage("thinking");
-          }
-
-          if (
-            (event.type === "task.started" || event.type === "tool.started") &&
-            event.label
-          ) {
-            setRevisionStatus(event.label);
-          }
-
-          if (event.type === "openui.delta" && event.payload) {
-            const p = event.payload as { openui?: string };
-            if (p.openui) {
-              streamedOpenUI = p.openui;
-              if (!messageAdded) {
-                messageAdded = true;
-                addMessage({
-                  id: assistantMsgId,
-                  role: "assistant",
-                  content: "",
-                  openui: streamedOpenUI,
-                  isStreaming: true,
-                  createdAt: new Date().toISOString(),
-                });
-              } else {
-                updateMessage(assistantMsgId, { openui: streamedOpenUI });
-              }
-            }
-          }
-
-          if (event.type === "text.delta" && event.payload) {
-            const p = event.payload as { delta?: string };
-            if (p.delta) {
-              streamedText += p.delta;
-              if (!messageAdded) {
-                messageAdded = true;
-                addMessage({
-                  id: assistantMsgId,
-                  role: "assistant",
-                  content: streamedText,
-                  openui: streamedOpenUI || undefined,
-                  isStreaming: true,
-                  createdAt: new Date().toISOString(),
-                });
-              } else {
-                updateMessage(assistantMsgId, {
-                  content: streamedText,
-                  isStreaming: true,
-                });
-              }
-            }
-          }
-
-          if (event.type === "plan.committed" && event.payload) {
-            const committed = event.payload as PlanCommittedPayload;
-            setPlan(committed.plan);
-            if (!messageAdded) {
-              messageAdded = true;
-              addMessage({
-                id: assistantMsgId,
-                role: "assistant",
-                content: committed.summary,
-                openui: streamedOpenUI || undefined,
-                isStreaming: false,
-                createdAt: new Date().toISOString(),
-              });
-            } else {
-              updateMessage(assistantMsgId, {
-                content: streamedText || committed.summary,
-                isStreaming: false,
-              });
-            }
-          }
-
-          if (event.type === "run.failed") {
-            addMessage({
-              id: `a-err-${Date.now() + 1}`,
-              role: "assistant",
-              content:
-                event.label ??
-                (locale === "darija"
-                  ? "وقع مشكل في التعديل، البرنامج القديم بقى محفوظ."
-                  : "La modification a échoué, votre programme précédent est conservé."),
-              createdAt: new Date().toISOString(),
-            });
+            content += (event.payload as { delta: string }).delta;
+            updateMessage(id, { content });
+          } else if (event.type === "plan.committed") {
+            const result = event.payload as PlanCommittedPayload;
+            committed = true;
+            setPlan(result.plan);
+            updateMessage(id, { content: result.summary });
+          } else {
+            events.push(event);
+            updateMessage(id, { activity: [...events] });
+            if (event.type === "run.failed") fail(event.label ?? failure);
           }
         },
       });
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        addMessage({
-          id: `a-err-${Date.now() + 1}`,
-          role: "assistant",
-          content:
-            locale === "darija"
-              ? "تعذر الاتصال بالخادم، البرنامج السابق بقى محفوظ."
-              : "Erreur réseau pendant la mise à jour. Le plan précédent est conservé.",
-          createdAt: new Date().toISOString(),
-        });
-      }
+      if (!controller.signal.aborted && !committed && !failed) fail(failure);
+    } catch {
+      if (!controller.signal.aborted) fail(failure);
     } finally {
-      if (messageAdded) {
-        updateMessage(assistantMsgId, { isStreaming: false });
+      if (!controller.signal.aborted) {
+        updateMessage(id, { isStreaming: false });
+        setIsRevising(false);
       }
-      setIsRevising(false);
-      setRevisionStatus(null);
-      setRevisionStage("revise");
+      if (reviseAbortRef.current === controller) reviseAbortRef.current = null;
     }
   };
 
@@ -291,7 +212,8 @@ export function WorkspaceView() {
     handleRevisionSubmit(
       locale === "darija"
         ? `بدل ليا ${place.name} بشي بلاصة أخرى أرخص`
-        : `Trouver une alternative moins chère à ${place.name}`
+        : `Trouver une alternative moins chère à ${place.name}`,
+      place.id
     );
   };
 
@@ -315,7 +237,7 @@ export function WorkspaceView() {
   return (
     <div
       dir={dict.dir}
-      className="flex min-h-dvh flex-col bg-background text-foreground lg:h-dvh lg:overflow-hidden"
+      className="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
     >
       <Header />
 
@@ -346,7 +268,7 @@ export function WorkspaceView() {
               : undefined
           }
           className={cn(
-            "flex min-h-0 flex-1 flex-col justify-between min-w-0 lg:h-full",
+            "relative flex min-h-0 flex-1 flex-col justify-between min-w-0 lg:h-full",
             !isDraggingSplit &&
               "lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)]",
             isMapOpen
@@ -354,7 +276,13 @@ export function WorkspaceView() {
               : "lg:w-[48rem] lg:max-w-full lg:flex-none"
           )}
         >
-          <div className="scrollbar-modern min-h-0 flex-1 space-y-5 overflow-y-auto pb-6 pr-1">
+          <div ref={scrollRef} onScroll={(event) => {
+            const node = event.currentTarget;
+            const atEnd = node.scrollHeight - node.clientHeight - node.scrollTop < 56;
+            followsLatest.current = atEnd;
+            setShowLatest(!atEnd);
+          }} className="scrollbar-modern min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1">
+          <div ref={contentRef} className="space-y-5 pb-6">
             {/* Outing Header */}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -478,7 +406,7 @@ export function WorkspaceView() {
                             setSelectedPlaceId(place.id);
                             setDetailPlaceId(place.id);
                           }}
-                          className="flex w-full items-center justify-between gap-3 rounded-[15px] p-3.5 text-left cursor-pointer"
+                          className="flex w-full items-center justify-between gap-3 rounded-[15px] p-3.5 text-start cursor-pointer"
                         >
                           <div className="flex items-start gap-3 min-w-0">
                             <ItineraryPlaceThumbnail
@@ -490,7 +418,7 @@ export function WorkspaceView() {
                                 <span className="text-[11px] font-bold text-accent">
                                   #{idx + 1}
                                 </span>
-                                <p className="truncate text-[15px] font-bold text-foreground">
+                                <p className="min-w-0 break-words text-[15px] font-bold text-foreground">
                                   {place.name}
                                 </p>
                               </div>
@@ -520,7 +448,7 @@ export function WorkspaceView() {
                 <button
                   type="button"
                   onClick={() => setIsMapOpen(true)}
-                  className="flex w-full items-center justify-between gap-4 rounded-[15px] p-4 text-left cursor-pointer"
+                  className="flex w-full items-center justify-between gap-4 rounded-[15px] p-4 text-start cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5">
                     <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-selected text-accent">
@@ -560,6 +488,8 @@ export function WorkspaceView() {
                       key={msg.id}
                       className="w-full space-y-3.5 text-[16px] leading-relaxed text-foreground"
                     >
+                      {msg.activity && <BoardTaskList events={msg.activity} running={Boolean(msg.isStreaming)}
+                        waiting={!msg.content} locale={locale} />}
                       {msg.content && (
                         <StreamingText
                           text={msg.content}
@@ -577,25 +507,19 @@ export function WorkspaceView() {
                     </div>
                   )
                 )}
-                {isRevising && (
-                  <div className="pt-1">
-                    <AIPresenceIndicator
-                      stage={revisionStage}
-                      label={
-                        revisionStatus ??
-                        (locale === "darija"
-                          ? "كنعدل البرنامج ديالك..."
-                          : "Mise à jour du programme en cours...")
-                      }
-                      isActive={true}
-                      compact
-                      size={32}
-                    />
-                  </div>
-                )}
               </div>
             )}
           </div>
+          </div>
+          {showLatest && <Button variant="outline" size="sm" className="absolute bottom-24 start-1/2 z-30 -translate-x-1/2 rounded-full rtl:translate-x-1/2"
+            onClick={() => {
+              followsLatest.current = true;
+              const scroller = scrollRef.current;
+              if (scroller) scroller.scrollTop = scroller.scrollHeight;
+              setShowLatest(false);
+            }}>
+            <ArrowDown className="size-4" />{locale === "darija" ? "آخر رسالة" : "Dernier message"}
+          </Button>}
 
           {/* Sticky Bottom Expandable Composer */}
           <div className="sticky bottom-0 z-20 shrink-0 bg-gradient-to-t from-background via-background to-background/80 pt-3 pb-[env(safe-area-inset-bottom)]">

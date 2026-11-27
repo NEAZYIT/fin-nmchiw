@@ -6,6 +6,7 @@ export async function streamOutingRun(params: {
   preferences: Preferences;
   currentPlan?: Plan | null;
   instruction?: string;
+  replacePlaceId?: string;
   locale: Locale;
   signal: AbortSignal;
   onEvent: (event: ActivityEvent) => void;
@@ -18,6 +19,7 @@ export async function streamOutingRun(params: {
       preferences: params.preferences,
       currentPlan: params.currentPlan ?? null,
       instruction: params.instruction,
+      replacePlaceId: params.replacePlaceId,
       locale: params.locale,
     }),
     signal: params.signal,
@@ -48,6 +50,7 @@ export async function streamOutingRun(params: {
     }
   }
 
+  buffer += decoder.decode();
   if (buffer.trim()) {
     const event = JSON.parse(buffer.trim()) as ActivityEvent;
     params.onEvent(event);

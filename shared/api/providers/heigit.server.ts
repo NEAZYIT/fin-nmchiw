@@ -14,6 +14,7 @@ export interface GeocodeCandidate {
 export interface RouteResult {
   distanceMeters: number;
   durationSeconds: number;
+  segmentSeconds: number[];
   geometry: {
     type: "LineString";
     coordinates: [number, number][];
@@ -26,6 +27,7 @@ export interface RouteResult {
 export async function geocodeMorocco(params: {
   text: string;
   size?: number;
+  signal?: AbortSignal;
 }): Promise<GeocodeCandidate[]> {
   const env = getServerEnv();
   const url = new URL(`${env.GEOCODING_BASE_URL.replace(/\/$/, "")}/search`);
@@ -39,7 +41,7 @@ export async function geocodeMorocco(params: {
       Authorization: env.OPENROUTESERVICE_API_KEY,
       Accept: "application/json",
     },
-    signal: AbortSignal.timeout(15000),
+    signal: params.signal ?? AbortSignal.timeout(15000),
   });
 
   if (!response.ok) {
@@ -81,6 +83,7 @@ export async function geocodeMorocco(params: {
 export async function getRouteMorocco(params: {
   coordinates: [number, number][];
   profile?: "driving-car" | "foot-walking";
+  signal?: AbortSignal;
 }): Promise<RouteResult> {
   if (params.coordinates.length < 2) {
     throw new Error("At least 2 coordinates are required to compute a route");
@@ -98,7 +101,7 @@ export async function getRouteMorocco(params: {
       Accept: "application/json, application/geo+json",
     },
     body: JSON.stringify({ coordinates: params.coordinates }),
-    signal: AbortSignal.timeout(15000),
+    signal: params.signal ?? AbortSignal.timeout(15000),
   });
 
   if (!response.ok) {
@@ -108,7 +111,7 @@ export async function getRouteMorocco(params: {
   const data = (await response.json()) as {
     features?: Array<{
       geometry?: { type: "LineString"; coordinates: [number, number][] };
-      properties?: { summary?: { distance?: number; duration?: number } };
+      properties?: { summary?: { distance?: number; duration?: number }; segments?: { duration: number }[] };
     }>;
   };
 
@@ -120,6 +123,7 @@ export async function getRouteMorocco(params: {
   return {
     distanceMeters: Math.round(feature.properties.summary.distance ?? 0),
     durationSeconds: Math.round(feature.properties.summary.duration ?? 0),
+    segmentSeconds: feature.properties.segments?.map((segment) => segment.duration) ?? [],
     geometry: feature.geometry,
   };
 }
