@@ -155,6 +155,96 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
     label: isDarija ? "البحث في الويب على البلايص" : "Recherche web des activités",
   });
 
+  const searchDiscovery = async ({ query }: { query: string }) => {
+    if (searchCallCount >= env.MAX_SEARCH_CALLS_PER_RUN) {
+      return { results: [], note: "Search budget reached" };
+    }
+    searchCallCount += 1;
+    const toolCallId = `search-${options.repairHint ? "repair-" : ""}${searchCallCount}`;
+    emit({
+      type: "tool.started",
+      taskId: "search",
+      toolCallId,
+      agent: "Discovery",
+      label: query,
+    });
+
+    try {
+      const results = await searchTinyFish({
+        query,
+        location: "MA",
+        language: "fr",
+        limit: 4,
+      });
+
+      const nowIso = new Date().toISOString();
+      const stepSources = results.map((r) => {
+        const existing = collectedSources.get(r.url);
+        if (existing) {
+          return {
+            id: existing.id,
+            title: existing.title,
+            domain: existing.domain,
+            url: existing.url,
+            snippet: r.snippet,
+          };
+        }
+        sourceCounter += 1;
+        const id = `src-${sourceCounter}`;
+        const source: Source = {
+          id,
+          title: r.title,
+          url: r.url,
+          domain: r.domain,
+          retrievedAt: nowIso,
+          provider: "tinyfish",
+        };
+        collectedSources.set(r.url, source);
+        return {
+          id,
+          title: r.title,
+          domain: r.domain,
+          url: r.url,
+          snippet: r.snippet,
+        };
+      });
+
+      emit({
+        type: "search.sources",
+        taskId: "search",
+        toolCallId,
+        agent: "Discovery",
+        payload: {
+          id: toolCallId,
+          label: isDarija ? "بحث في الويب" : "Recherche web",
+          query,
+          brand: stepSources[0]?.domain ?? "web",
+          meta: `${stepSources.length} résultats`,
+          agent: "Discovery",
+          sources: stepSources,
+        },
+      });
+
+      emit({
+        type: "tool.completed",
+        taskId: "search",
+        toolCallId,
+        agent: "Discovery",
+      });
+
+      return { results };
+    } catch (err) {
+      emit({
+        type: "tool.failed",
+        taskId: "search",
+        toolCallId,
+        agent: "Discovery",
+        label: err instanceof Error ? err.message : "Search failed",
+      });
+      return { results: [] };
+    }
+  };
+
   const discoveryTools = {
     search_web: tool({
       description:
@@ -162,95 +252,7 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
       inputSchema: z.object({
         query: z.string().min(2),
       }),
-      execute: async ({ query }) => {
-        if (searchCallCount >= env.MAX_SEARCH_CALLS_PER_RUN) {
-          return { results: [], note: "Search budget reached" };
-        }
-        searchCallCount += 1;
-        const toolCallId = `search-${options.repairHint ? "repair-" : ""}${searchCallCount}`;
-        emit({
-          type: "tool.started",
-          taskId: "search",
-          toolCallId,
-          agent: "Discovery",
-          label: query,
-        });
-
-        try {
-          const results = await searchTinyFish({
-            query,
-            location: "MA",
-            language: "fr",
-            limit: 4,
-          });
-
-          const nowIso = new Date().toISOString();
-          const stepSources = results.map((r) => {
-            const existing = collectedSources.get(r.url);
-            if (existing) {
-              return {
-                id: existing.id,
-                title: existing.title,
-                domain: existing.domain,
-                url: existing.url,
-                snippet: r.snippet,
-              };
-            }
-            sourceCounter += 1;
-            const id = `src-${sourceCounter}`;
-            const source: Source = {
-              id,
-              title: r.title,
-              url: r.url,
-              domain: r.domain,
-              retrievedAt: nowIso,
-              provider: "tinyfish",
-            };
-            collectedSources.set(r.url, source);
-            return {
-              id,
-              title: r.title,
-              domain: r.domain,
-              url: r.url,
-              snippet: r.snippet,
-            };
-          });
-
-          emit({
-            type: "search.sources",
-            taskId: "search",
-            toolCallId,
-            agent: "Discovery",
-            payload: {
-              id: toolCallId,
-              label: isDarija ? "بحث في الويب" : "Recherche web",
-              query,
-              brand: stepSources[0]?.domain ?? "web",
-              meta: `${stepSources.length} résultats`,
-              agent: "Discovery",
-              sources: stepSources,
-            },
-          });
-
-          emit({
-            type: "tool.completed",
-            taskId: "search",
-            toolCallId,
-            agent: "Discovery",
-          });
-
-          return { results };
-        } catch (err) {
-          emit({
-            type: "tool.failed",
-            taskId: "search",
-            toolCallId,
-            agent: "Discovery",
-            label: err instanceof Error ? err.message : "Search failed",
-          });
-          return { results: [] };
-        }
-      },
+      execute: searchDiscovery,
     }),
     fetch_page: tool({
       description: "Fetch details/hours/prices from a specific public URL found in search.",
@@ -289,6 +291,18 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
   };
 
   const budgetMad = Math.round(preferences.budgetPerPersonCentimes / 100);
+  // A targeted swap needs nearby alternatives, not another open-ended discovery loop.
+  let replacementEvidence = "";
+  if (replacePlace && !options.repairSources?.length) {
+    try {
+      const query = `${replacePlace.category} alternatives près de ${replacePlace.address ?? replacePlace.name}, ${cityName} prix horaires`;
+      const { results } = await searchDiscovery({ query });
+      replacementEvidence = JSON.stringify(results);
+    } catch {
+      // Gemini can still use known places; any unchecked costs stay estimates.
+    }
+  }
+
   const durationHours = Math.round(preferences.durationMinutes / 60);
 
   const systemPrompt = isDarija
@@ -319,10 +333,11 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
         system: systemPrompt,
         prompt: `${userPrompt}
 ${options.repairSources?.map(({ title, url }) => `${title}: ${url}`).join("\n") ?? ""}
+${replacementEvidence ? `Research results for this replacement: ${replacementEvidence}` : ""}
 The budget is an all-in per-person cap including inter-stop transport. Prefer two or more nearby walkable stops in the same neighborhood, especially with a low budget. Keep travel time within the outing duration. When swapping a place, preserve the other stops where possible and choose a nearby replacement; never return the place the user asked to replace. If paid transport is unavoidable, include a realistic per-person upper estimate grounded in search, or null if unknown. ${replacementPrompt} ${options.repairHint ?? ""}`,
         tools: discoveryTools,
         providerOptions: thinkingOptions(modelId),
-        prepareStep: ({ stepNumber }) => options.repairSources?.length || stepNumber >= Math.min(3, env.MAX_AGENT_STEPS - 1)
+        prepareStep: ({ stepNumber }) => replacePlace || options.repairSources?.length || stepNumber >= Math.min(3, env.MAX_AGENT_STEPS - 1)
           ? { activeTools: [], toolChoice: "none" }
           : {},
         output: Output.object({ schema: CandidateItinerarySchema }),
