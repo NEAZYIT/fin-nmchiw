@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Coins, Gem, Scale, Users } from "lucide-react";
+import { Check, Coins, Gem, Minus, Plus, Scale, Users } from "lucide-react";
 import { motion } from "motion/react";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
@@ -86,48 +86,75 @@ export function BudgetSelector() {
               />
             </div>
 
-            <div
-              onWheel={(e) => {
-                e.preventDefault();
-                const delta = e.deltaY < 0 ? 10 : -10;
-                handleMadChange(currentMad + delta);
-              }}
-              onPointerDown={(e) => {
-                if ((e.target as HTMLElement).tagName === "INPUT") return;
-                const startY = e.clientY;
-                const initial = currentMad;
-                const onMove = (ev: PointerEvent) => {
-                  const steps = Math.round((startY - ev.clientY) / 14);
-                  handleMadChange(initial + steps * 10);
-                };
-                const onUp = () => {
-                  window.removeEventListener("pointermove", onMove);
-                  window.removeEventListener("pointerup", onUp);
-                };
-                window.addEventListener("pointermove", onMove);
-                window.addEventListener("pointerup", onUp);
-              }}
-              className="flex items-baseline justify-center gap-2.5 select-none cursor-ns-resize"
-            >
-              <span className="text-[36px] font-bold tabular-nums tracking-tight text-foreground">
-                <RollingNumber value={currentMad} />
-              </span>
-              <input
-                type="number"
-                min={MIN_MAD}
-                max={5000}
-                step={10}
-                value={currentMad}
-                onChange={(e) => {
-                  const val = Number.parseInt(e.target.value, 10);
-                  if (!Number.isNaN(val)) handleMadChange(val);
+            <div className="flex items-center justify-center gap-3 select-none">
+              <button
+                type="button"
+                aria-label="Diminuer de 10 DH"
+                disabled={currentMad <= MIN_MAD}
+                onClick={() => handleMadChange(currentMad - 10)}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+
+              <div
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 10 : -10;
+                  handleMadChange(currentMad + delta);
                 }}
-                aria-label="Montant en DH"
-                className="w-20 rounded-xl border border-border bg-surface/60 px-2 py-0.5 text-center text-[18px] font-bold tabular-nums text-accent focus:border-accent focus:outline-none"
-              />
-              <span className="text-sm font-medium text-muted">
-                DH {dict.budgetStep.perPersonSuffix}
-              </span>
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).tagName === "INPUT") return;
+                  const target = e.currentTarget;
+                  target.setPointerCapture(e.pointerId);
+                  const startY = e.clientY;
+                  const initial = currentMad;
+                  const onMove = (ev: PointerEvent) => {
+                    const steps = Math.round((startY - ev.clientY) / 26);
+                    handleMadChange(initial + steps * 10);
+                  };
+                  const onUp = (ev: PointerEvent) => {
+                    if (target.hasPointerCapture(ev.pointerId)) {
+                      target.releasePointerCapture(ev.pointerId);
+                    }
+                    target.removeEventListener("pointermove", onMove);
+                    target.removeEventListener("pointerup", onUp);
+                  };
+                  target.addEventListener("pointermove", onMove);
+                  target.addEventListener("pointerup", onUp);
+                }}
+                className="flex items-baseline justify-center gap-2 cursor-ns-resize px-2"
+              >
+                <span className="text-[36px] font-bold tabular-nums tracking-tight text-foreground">
+                  <RollingNumber value={currentMad} />
+                </span>
+                <input
+                  type="number"
+                  min={MIN_MAD}
+                  max={5000}
+                  step={10}
+                  value={currentMad}
+                  onChange={(e) => {
+                    const val = Number.parseInt(e.target.value, 10);
+                    if (!Number.isNaN(val)) handleMadChange(val);
+                  }}
+                  aria-label="Montant en DH"
+                  className="w-20 rounded-xl border border-border bg-surface/60 px-2 py-0.5 text-center text-[18px] font-bold tabular-nums text-accent focus:border-accent focus:outline-none"
+                />
+                <span className="text-sm font-medium text-muted">
+                  DH {dict.budgetStep.perPersonSuffix}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Augmenter de 10 DH"
+                disabled={currentMad >= 5000}
+                onClick={() => handleMadChange(currentMad + 10)}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
             </div>
           </div>
         </BeamSurface>

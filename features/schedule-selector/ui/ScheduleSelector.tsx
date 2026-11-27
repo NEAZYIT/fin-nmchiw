@@ -317,21 +317,29 @@ export function ScheduleSelector() {
                   });
                 }}
                 onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest("button, input")) return;
+                  const target = e.currentTarget;
+                  target.setPointerCapture(e.pointerId);
                   const startY = e.clientY;
                   const startX = e.clientX;
                   const initial = durationMinutes;
                   const onMove = (ev: PointerEvent) => {
-                    const diff = Math.round(((startY - ev.clientY) + (ev.clientX - startX)) / 24) * 60;
+                    const diff =
+                      Math.round((startY - ev.clientY + (ev.clientX - startX)) / 28) *
+                      60;
                     updateDraft({
                       durationMinutes: Math.min(720, Math.max(60, initial + diff)),
                     });
                   };
-                  const onUp = () => {
-                    window.removeEventListener("pointermove", onMove);
-                    window.removeEventListener("pointerup", onUp);
+                  const onUp = (ev: PointerEvent) => {
+                    if (target.hasPointerCapture(ev.pointerId)) {
+                      target.releasePointerCapture(ev.pointerId);
+                    }
+                    target.removeEventListener("pointermove", onMove);
+                    target.removeEventListener("pointerup", onUp);
                   };
-                  window.addEventListener("pointermove", onMove);
-                  window.addEventListener("pointerup", onUp);
+                  target.addEventListener("pointermove", onMove);
+                  target.addEventListener("pointerup", onUp);
                 }}
                 className="flex flex-col gap-1.5 px-4 py-2.5 select-none cursor-ns-resize"
               >
