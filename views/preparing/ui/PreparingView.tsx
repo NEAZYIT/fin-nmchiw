@@ -25,6 +25,7 @@ import { centimesToMad } from "@/shared/lib/money";
 import { resolveDayPresetDate } from "@/shared/lib/time";
 import { useOutingStore } from "@/shared/store";
 import { Button } from "@/shared/ui";
+import { AIPresenceIndicator } from "@/shared/ui/ai-presence";
 import { OpenUIHeading } from "@/shared/ui/openui";
 import { Header } from "@/widgets/header";
 
@@ -182,6 +183,15 @@ export function PreparingView() {
 
   const durationHours = Math.round((draft.durationMinutes || 240) / 60);
   const budgetMad = centimesToMad(draft.budgetPerPersonCentimes || 20000);
+  const activeTask =
+    tasks[Math.min(activeTaskIndex, Math.max(0, tasks.length - 1))];
+  const activeStage = isRunning ? (activeTask?.id ?? "analyze") : "ready";
+  const activeStageLabel = isRunning
+    ? (activeTask?.title ?? dict.preparingPage.thinkingLabel)
+    : dict.preparingPage.statusDone;
+  const activeStageSublabel = isRunning
+    ? (activeTask?.description ?? dict.preparingPage.thinkingLabel)
+    : dict.preparingPage.subtitle;
 
   return (
     <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
@@ -190,6 +200,14 @@ export function PreparingView() {
       <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-5 pb-12 pt-4 sm:px-10 lg:px-14">
         <div className="mb-8 flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
           <div className="space-y-4">
+            <AIPresenceIndicator
+              stage={activeStage}
+              label={activeStageLabel}
+              sublabel={activeStageSublabel}
+              isActive={isRunning}
+              size={48}
+            />
+
             <OpenUIHeading
               prefix={dict.preparingPage.titlePrefix}
               highlight={dict.preparingPage.titleHighlight}

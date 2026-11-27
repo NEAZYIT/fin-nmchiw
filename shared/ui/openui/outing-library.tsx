@@ -7,7 +7,37 @@ import {
   useTriggerAction,
 } from "@openuidev/react-lang";
 import { ExternalLink, Globe, MapPin, Tag } from "lucide-react";
+import { useState } from "react";
 import { z } from "zod/v4";
+
+function PlaceCardThumb({
+  imageUrl,
+  name,
+}: {
+  imageUrl?: string;
+  name: string;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImage = Boolean(imageUrl) && failedUrl !== imageUrl;
+
+  if (showImage && imageUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={imageUrl}
+        alt={name}
+        onError={() => setFailedUrl(imageUrl)}
+        className="h-16 w-16 shrink-0 rounded-xl border border-border/60 object-cover"
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-selected text-accent">
+      <MapPin className="h-5 w-5" />
+    </div>
+  );
+}
 
 const OpenUIPlaceCard = defineComponent({
   name: "PlaceCard",
@@ -22,18 +52,7 @@ const OpenUIPlaceCard = defineComponent({
   }),
   component: ({ props }) => (
     <div className="flex items-start gap-3 rounded-2xl border border-border bg-surface/75 p-3">
-      {props.imageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={props.imageUrl}
-          alt={props.name}
-          className="h-14 w-14 shrink-0 rounded-xl object-cover border border-border/60"
-        />
-      ) : (
-        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-selected text-accent">
-          <MapPin className="h-4.5 w-4.5" />
-        </div>
-      )}
+      <PlaceCardThumb imageUrl={props.imageUrl} name={props.name} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <p className="truncate text-sm font-bold text-foreground">{props.name}</p>

@@ -51,32 +51,44 @@ body {
   scrollbar-color: var(--border-strong) transparent;
 }
 
-/* Sleek modern scrollbar (hidden until hover, 4px translucent thumb) */
+/* Sleek modern scrollbar (completely invisible until hover, 4px translucent thumb) */
 .scrollbar-modern {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
+  transition: scrollbar-color 220ms ease;
 }
 
-.scrollbar-modern:hover {
-  scrollbar-color: var(--border-strong) transparent;
+.scrollbar-modern:hover,
+.scrollbar-modern:focus-within {
+  scrollbar-color: color-mix(in srgb, var(--border-strong) 80%, transparent) transparent;
 }
 
 .scrollbar-modern::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
 }
 
 .scrollbar-modern::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.scrollbar-modern::-webkit-scrollbar-thumb {
+.scrollbar-modern::-webkit-scrollbar-corner {
   background: transparent;
-  border-radius: 9999px;
 }
 
-.scrollbar-modern:hover::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
+.scrollbar-modern::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border-radius: 9999px;
+  transition: background-color 220ms ease;
+}
+
+.scrollbar-modern:hover::-webkit-scrollbar-thumb,
+.scrollbar-modern:focus-within::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--border-strong) 80%, transparent);
+}
+
+.scrollbar-modern::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
 }
 
 /* Progressive radial reveal + soft blur for View Transition API theme switching */

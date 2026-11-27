@@ -9,11 +9,12 @@ import {
   Tag,
   X,
 } from "lucide-react";
+import { useMemo, useState } from "react";
 import type { Place, Source } from "@/entities/outing";
 import { dictionaries } from "@/shared/i18n";
 import { centimesToMad } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface, Button, CurveDrawer } from "@/shared/ui";
+import { Button, CurveDrawer } from "@/shared/ui";
 
 interface PlaceDetailSheetProps {
   place: Place | null;
@@ -32,10 +33,27 @@ export function PlaceDetailSheet({
 }: PlaceDetailSheetProps) {
   const locale = useOutingStore((s) => s.locale);
   const dict = dictionaries[locale];
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
 
-  const placeSources = place
-    ? sources.filter((s) => place.sourceIds.includes(s.id))
-    : [];
+  const placeSources = useMemo(() => {
+    if (!place) return [];
+    const seenIds = new Set<string>();
+    const seenUrls = new Set<string>();
+    const deduped: Source[] = [];
+    for (const src of sources) {
+      if (!place.sourceIds.includes(src.id)) continue;
+      const normalizedUrl = src.url.trim().toLowerCase();
+      if (seenIds.has(src.id) || seenUrls.has(normalizedUrl)) continue;
+      seenIds.add(src.id);
+      seenUrls.add(normalizedUrl);
+      deduped.push(src);
+    }
+    return deduped;
+  }, [place, sources]);
+
+  const showHeroImage = Boolean(
+    place?.imageUrl && failedImageUrl !== place.imageUrl
+  );
 
   const formatPrice = (target: Place) => {
     const min = target.cost.minCentimes;
@@ -60,6 +78,36 @@ export function PlaceDetailSheet({
     >
       {place && (
         <div>
+          {showHeroImage && place.imageUrl && (
+            <div className="relative mb-4 h-44 w-full overflow-hidden rounded-2xl border border-border/80 bg-surface sm:h-48">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={place.imageUrl}
+                alt={place.name}
+                loading="lazy"
+                onError={() => setFailedImageUrl(place.imageUrl)}
+                className="h-full w-full object-cover"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/20"
+              />
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fermer"
+                className="absolute top-2.5 ltr:right-2.5 rtl:left-2.5 flex h-9 w-9 items-center justify-center rounded-full border border-border/70 bg-background/85 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-selected cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              {place.imageAttribution && (
+                <span className="pointer-events-none absolute bottom-2 ltr:right-2.5 rtl:left-2.5 max-w-[80%] truncate rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-xs">
+                  {place.imageAttribution}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex items-start justify-between gap-3">
             <div>
               <span className="inline-flex items-center rounded-full bg-selected px-3 py-1 text-xs font-semibold text-accent">
@@ -70,14 +118,16 @@ export function PlaceDetailSheet({
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fermer"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            {!showHeroImage && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fermer"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           <p className="mt-3 text-[15px] leading-relaxed text-muted">
@@ -141,9 +191,9 @@ export function PlaceDetailSheet({
               <p className="text-xs font-semibold uppercase tracking-wider text-muted">
                 {locale === "darija" ? "المصادر" : "Sources"}
               </p>
-              {placeSources.map((src) => (
+              {placeSources.map((src, idx) => (
                 <a
-                  key={src.id}
+                  key={`${src.id}-${idx}`}
                   href={src.url}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -160,31 +210,30 @@ export function PlaceDetailSheet({
           )}
 
           {/* Actions */}
-          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
-            <BeamSurface rounded="full" className="flex-1">
-              <Button
-                type="button"
-                size="default"
-                onClick={() => {
-                  onFocusMap(place.id);
-                  onClose();
-                }}
-                className="w-full"
-              >
-                <MapPin className="h-4 w-4" />
-                <span>
-                  {locale === "darija" ? "شوف في الخريطة" : "Voir sur la carte"}
-                </span>
-              </Button>
-            </BeamSurface>
+          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <Button
+              type="button"
+              size="default"
+              onClick={() => {
+                onFocusMap(place.id);
+                onClose();
+              }}
+              className="h-11 flex-1 gap-1.5 rounded-full px-4 text-[13px]"
+            >
+              <MapPin className="h-4 w-4 shrink-0" />
+              <span>
+                {locale === "darija" ? "شوف في الخريطة" : "Voir sur la carte"}
+              </span>
+            </Button>
 
             <Button
               type="button"
               variant="outline"
+              size="default"
               onClick={() => onFindAlternative(place)}
-              className="flex-1 rounded-full"
+              className="h-11 flex-1 gap-1.5 rounded-full px-4 text-[13px]"
             >
-              <RefreshCw className="h-4 w-4 text-accent" />
+              <RefreshCw className="h-4 w-4 shrink-0 text-accent" />
               <span>
                 {locale === "darija" ? "بدل هاد البلاصة" : "Trouver une alternative"}
               </span>

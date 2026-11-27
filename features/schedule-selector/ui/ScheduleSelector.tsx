@@ -6,6 +6,8 @@ import {
   CalendarRange,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Minus,
   Moon,
@@ -16,7 +18,7 @@ import {
   Sunrise,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import {
@@ -53,29 +55,99 @@ const DURATION_OPTIONS: Array<{
   { minutes: 480, key: "fullDay" },
 ];
 
-const QUICK_TIMES = [
-  "09:00",
-  "11:00",
-  "14:00",
-  "15:00",
-  "17:00",
-  "19:30",
-  "21:00",
-];
+const WEEKDAYS_FR = ["Lu", "Ma", "Me", "Je", "Ve", "Sa", "Di"] as const;
+const WEEKDAYS_DARIJA = ["إث", "ثل", "أر", "خم", "جم", "سب", "أح"] as const;
 
-function getUpcomingDays(startIso: string, locale: "fr" | "darija") {
-  const [y, m, d] = startIso.split("-").map(Number);
-  const formatter = new Intl.DateTimeFormat(
+const MIN_TIMER_MINUTES = 8 * 60;
+const MAX_TIMER_MINUTES = 23 * 60 + 30;
+const TIMER_HOURS = Array.from({ length: 16 }, (_, idx) => idx + 8);
+const TIMER_MINUTES = [0, 15, 30, 45] as const;
+
+function parseIsoYearMonth(iso: string, fallbackIso: string): {
+  year: number;
+  month: number;
+} {
+  const source = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : fallbackIso;
+  const [y, m] = source.split("-").map(Number);
+  return { year: y, month: m - 1 };
+}
+
+function formatDayLabel(iso: string, locale: "fr" | "darija"): string {
+  const parts = iso.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return iso;
+  const [y, m, d] = parts;
+  return new Intl.DateTimeFormat(locale === "darija" ? "ar-MA" : "fr-FR", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function formatMonthHeading(
+  year: number,
+  month: number,
+  locale: "fr" | "darija"
+): string {
+  const formatted = new Intl.DateTimeFormat(
     locale === "darija" ? "ar-MA" : "fr-FR",
-    { weekday: "short", day: "numeric", month: "short" }
+    { month: "long", year: "numeric", timeZone: "UTC" }
+  ).format(new Date(Date.UTC(year, month, 1)));
+  if (locale === "fr" && formatted.length > 0) {
+    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+  }
+  return formatted;
+}
+
+function buildCalendarCells(
+  year: number,
+  month: number
+): Array<{ iso: string; day: number } | null> {
+  const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay();
+  const leadingBlanks = (firstWeekday + 6) % 7; // Monday = 0 ... Sunday = 6
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+
+  const cells: Array<{ iso: string; day: number } | null> = Array.from(
+    { length: leadingBlanks },
+    () => null
   );
-  return Array.from({ length: 7 }).map((_, idx) => {
-    const dt = new Date(Date.UTC(y, m - 1, d + idx));
-    return {
-      iso: dt.toISOString().slice(0, 10),
-      label: formatter.format(dt),
-    };
-  });
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const iso = new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
+    cells.push({ iso, day });
+  }
+  return cells;
+}
+
+function parseStartTime(value: string): {
+  hour: number;
+  minute: number;
+  totalMinutes: number;
+} {
+  const [hStr, mStr] = value.split(":");
+  const h = Number.parseInt(hStr ?? "", 10);
+  const m = Number.parseInt(mStr ?? "", 10);
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return { hour: 15, minute: 0, totalMinutes: 15 * 60 };
+  }
+  const clamped = Math.min(
+    MAX_TIMER_MINUTES,
+    Math.max(MIN_TIMER_MINUTES, h * 60 + m)
+  );
+  return {
+    hour: Math.floor(clamped / 60),
+    minute: clamped % 60,
+    totalMinutes: clamped,
+  };
+}
+
+function formatTimeHHMM(totalMinutes: number): string {
+  const clamped = Math.min(
+    MAX_TIMER_MINUTES,
+    Math.max(MIN_TIMER_MINUTES, totalMinutes)
+  );
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 export function ScheduleSelector() {
@@ -91,6 +163,7 @@ export function ScheduleSelector() {
   const [timerOpen, setTimerOpen] = useState(false);
   const [editingDuration, setEditingDuration] = useState(false);
   const [durationDraft, setDurationDraft] = useState("");
+  const durationInputRef = useRef<HTMLInputElement>(null);
 
   const dict = dictionaries[locale];
 
@@ -98,15 +171,34 @@ export function ScheduleSelector() {
   const tomorrowDate = useMemo(() => resolveDayPresetDate("tomorrow"), []);
   const weekendDate = useMemo(() => resolveDayPresetDate("weekend"), []);
   const minDate = useMemo(() => getCasablancaNow().date, []);
-  const upcomingDays = useMemo(
-    () => getUpcomingDays(minDate, locale),
-    [minDate, locale]
-  );
 
   const activeDate = date || todayDate;
-  const activeDayLabel =
-    upcomingDays.find((d) => d.iso === activeDate)?.label ?? activeDate;
+  const [calendarMonth, setCalendarMonth] = useState<{
+    year: number;
+    month: number;
+  }>(() => parseIsoYearMonth(activeDate, minDate));
+
+  const activeDayLabel = useMemo(
+    () => formatDayLabel(activeDate, locale),
+    [activeDate, locale]
+  );
   const currentHours = Math.max(1, Math.round(durationMinutes / 60));
+
+  const minYearMonth = useMemo(
+    () => parseIsoYearMonth(minDate, minDate),
+    [minDate]
+  );
+  const canGoPrevMonth =
+    calendarMonth.year > minYearMonth.year ||
+    (calendarMonth.year === minYearMonth.year &&
+      calendarMonth.month > minYearMonth.month);
+
+  const calendarCells = useMemo(
+    () => buildCalendarCells(calendarMonth.year, calendarMonth.month),
+    [calendarMonth.year, calendarMonth.month]
+  );
+  const weekdayHeaders = locale === "darija" ? WEEKDAYS_DARIJA : WEEKDAYS_FR;
+  const parsedTime = useMemo(() => parseStartTime(startTime), [startTime]);
 
   useEffect(() => {
     if (!date) {
@@ -116,6 +208,13 @@ export function ScheduleSelector() {
       updateDraft({ date: defaultDate, startTime: SLOT_START_TIMES.afternoon.time });
     }
   }, [date, todayDate, tomorrowDate, updateDraft]);
+
+  useEffect(() => {
+    if (editingDuration && durationInputRef.current) {
+      durationInputRef.current.focus();
+      durationInputRef.current.select();
+    }
+  }, [editingDuration]);
 
   const dayDateMap: Record<DayPreset, string> = {
     today: todayDate,
@@ -150,6 +249,26 @@ export function ScheduleSelector() {
     }
 
     updateDraft({ date: nextDate });
+  };
+
+  const shiftCalendarMonth = (delta: number) => {
+    setCalendarMonth((prev) => {
+      const shifted = new Date(Date.UTC(prev.year, prev.month + delta, 1));
+      return {
+        year: shifted.getUTCFullYear(),
+        month: shifted.getUTCMonth(),
+      };
+    });
+  };
+
+  const commitDurationDraft = () => {
+    const hrs = Number.parseInt(durationDraft, 10);
+    if (!Number.isNaN(hrs)) {
+      updateDraft({
+        durationMinutes: Math.min(720, Math.max(60, hrs * 60)),
+      });
+    }
+    setEditingDuration(false);
   };
 
   return (
@@ -324,15 +443,22 @@ export function ScheduleSelector() {
             transition={{ duration: 0.24 }}
             className="space-y-3.5"
           >
-            {/* 1. Morphing DayPicker (inspired by useLayouts day-picker) */}
+            {/* 1. Morphing DayPicker with Custom Interactive Month Grid Calendar */}
             <BeamSurface rounded="2xl" active={dayPickerOpen}>
               <div className="p-3.5">
                 <button
                   type="button"
                   onClick={() => {
-                    setDayPickerOpen((prev) => !prev);
+                    setDayPickerOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setCalendarMonth(parseIsoYearMonth(activeDate, minDate));
+                      }
+                      return next;
+                    });
                     setTimerOpen(false);
                   }}
+                  aria-expanded={dayPickerOpen}
                   className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5">
@@ -363,41 +489,104 @@ export function ScheduleSelector() {
                       transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                       className="overflow-hidden"
                     >
-                      <div className="mt-3 flex flex-wrap gap-2 border-t border-border/70 pt-3">
-                        {upcomingDays.map((day) => {
-                          const active = activeDate === day.iso;
-                          return (
+                      <div className="mt-3 border-t border-border/70 pt-3">
+                        <div className="rounded-2xl border border-border/80 bg-surface/80 p-3 dark:bg-[#141412]/90">
+                          {/* Month Header */}
+                          <div className="mb-2.5 flex items-center justify-between gap-2">
                             <button
-                              key={day.iso}
                               type="button"
-                              onClick={() => {
-                                updateDraft({ date: day.iso });
-                                setDayPickerOpen(false);
-                              }}
-                              className={cn(
-                                "rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer",
-                                active
-                                  ? "bg-accent text-white"
-                                  : "bg-surface text-foreground hover:bg-selected"
-                              )}
+                              disabled={!canGoPrevMonth}
+                              onClick={() => shiftCalendarMonth(-1)}
+                              aria-label={
+                                locale === "darija" ? "الشهر السابق" : "Mois précédent"
+                              }
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-foreground transition-colors hover:bg-selected hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer dark:bg-[#1d1d1a]"
                             >
-                              {day.label}
+                              <ChevronLeft className="h-4 w-4 rtl:rotate-180" />
                             </button>
-                          );
-                        })}
-                        <input
-                          type="date"
-                          min={minDate}
-                          value={activeDate}
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              updateDraft({ date: e.target.value });
-                              setDayPickerOpen(false);
-                            }
-                          }}
-                          aria-label="Date personnalisée"
-                          className="rounded-full border border-border bg-surface px-3 py-1 text-xs font-semibold text-foreground focus:border-accent focus:outline-none cursor-pointer"
-                        />
+
+                            <span className="text-sm font-bold tracking-tight text-foreground">
+                              {formatMonthHeading(
+                                calendarMonth.year,
+                                calendarMonth.month,
+                                locale
+                              )}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => shiftCalendarMonth(1)}
+                              aria-label={
+                                locale === "darija" ? "الشهر الجاي" : "Mois suivant"
+                              }
+                              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-background text-foreground transition-colors hover:bg-selected hover:text-accent cursor-pointer dark:bg-[#1d1d1a]"
+                            >
+                              <ChevronRight className="h-4 w-4 rtl:rotate-180" />
+                            </button>
+                          </div>
+
+                          {/* Weekday Headers (Lu..Di / إث..أح) */}
+                          <div className="mb-1 grid grid-cols-7 gap-1">
+                            {weekdayHeaders.map((dayName) => (
+                              <span
+                                key={dayName}
+                                className="py-1 text-center text-[11px] font-semibold text-muted select-none"
+                              >
+                                {dayName}
+                              </span>
+                            ))}
+                          </div>
+
+                          {/* Tappable Day Grid */}
+                          <div className="grid grid-cols-7 gap-1">
+                            {calendarCells.map((cell, idx) => {
+                              if (!cell) {
+                                return (
+                                  <div
+                                    key={`blank-${idx}`}
+                                    aria-hidden="true"
+                                    className="h-9"
+                                  />
+                                );
+                              }
+
+                              const isPast = cell.iso < minDate;
+                              const isToday = cell.iso === minDate;
+                              const isSelected = cell.iso === activeDate;
+
+                              return (
+                                <button
+                                  key={cell.iso}
+                                  type="button"
+                                  disabled={isPast}
+                                  aria-pressed={isSelected}
+                                  aria-current={isToday ? "date" : undefined}
+                                  aria-label={formatDayLabel(cell.iso, locale)}
+                                  onClick={() => {
+                                    updateDraft({ date: cell.iso });
+                                    setDayPickerOpen(false);
+                                  }}
+                                  className={cn(
+                                    "relative flex h-9 w-full items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                                    isPast
+                                      ? "text-muted/40 opacity-35 cursor-not-allowed"
+                                      : isSelected
+                                        ? cn(
+                                            "bg-accent text-white font-bold shadow-xs cursor-pointer",
+                                            isToday &&
+                                              "ring-2 ring-accent/40 ring-offset-2 ring-offset-background dark:ring-offset-[#141412]"
+                                          )
+                                        : isToday
+                                          ? "ring-[1.5px] ring-accent/75 bg-selected/55 text-accent font-bold hover:bg-selected cursor-pointer"
+                                          : "text-foreground hover:bg-selected hover:text-accent cursor-pointer"
+                                  )}
+                                >
+                                  {cell.day}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
                     </motion.div>
                   )}
@@ -405,8 +594,8 @@ export function ScheduleSelector() {
               </div>
             </BeamSurface>
 
-            {/* 2. Morphing SetTimer (inspired by useLayouts set-timer) & Single-Number Durée */}
-            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            {/* 2. Morphing SetTimer (Custom Hour + Minute Picker + -15m / +15m) & Durée */}
+            <div className="grid grid-cols-1 items-start gap-3.5 sm:grid-cols-2">
               <BeamSurface rounded="2xl" active={timerOpen}>
                 <div className="p-3.5">
                   <button
@@ -415,6 +604,7 @@ export function ScheduleSelector() {
                       setTimerOpen((prev) => !prev);
                       setDayPickerOpen(false);
                     }}
+                    aria-expanded={timerOpen}
                     className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
@@ -445,34 +635,122 @@ export function ScheduleSelector() {
                         transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                         className="overflow-hidden"
                       >
-                        <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border/70 pt-3">
-                          {QUICK_TIMES.map((t) => (
+                        <div className="mt-3 space-y-3 border-t border-border/70 pt-3">
+                          {/* -15m / Live Time / +15m Bar */}
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface/80 p-1.5 dark:bg-[#141412]/90">
                             <button
-                              key={t}
                               type="button"
-                              onClick={() => {
-                                updateDraft({ startTime: t });
-                                setTimerOpen(false);
-                              }}
-                              className={cn(
-                                "rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums transition-colors cursor-pointer",
-                                startTime === t
-                                  ? "bg-accent text-white"
-                                  : "bg-surface text-foreground hover:bg-selected"
-                              )}
+                              disabled={parsedTime.totalMinutes <= MIN_TIMER_MINUTES}
+                              onClick={() =>
+                                updateDraft({
+                                  startTime: formatTimeHHMM(
+                                    parsedTime.totalMinutes - 15
+                                  ),
+                                })
+                              }
+                              aria-label="-15 minutes"
+                              className="rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums text-foreground transition-colors hover:bg-selected hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                             >
-                              {t}
+                              -15m
                             </button>
-                          ))}
-                          <input
-                            type="time"
-                            value={startTime}
-                            onChange={(e) => {
-                              if (e.target.value) updateDraft({ startTime: e.target.value });
-                            }}
-                            aria-label="Heure personnalisée"
-                            className="rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-foreground focus:border-accent focus:outline-none cursor-pointer"
-                          />
+
+                            <span className="text-sm font-bold tabular-nums text-accent">
+                              {formatTimeHHMM(parsedTime.totalMinutes)}
+                            </span>
+
+                            <button
+                              type="button"
+                              disabled={parsedTime.totalMinutes >= MAX_TIMER_MINUTES}
+                              onClick={() =>
+                                updateDraft({
+                                  startTime: formatTimeHHMM(
+                                    parsedTime.totalMinutes + 15
+                                  ),
+                                })
+                              }
+                              aria-label="+15 minutes"
+                              className="rounded-lg px-2.5 py-1.5 text-xs font-semibold tabular-nums text-foreground transition-colors hover:bg-selected hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              +15m
+                            </button>
+                          </div>
+
+                          {/* Hours (08..23) */}
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-medium text-muted">
+                              {locale === "darija" ? "الساعة" : "Heures"}
+                            </p>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {TIMER_HOURS.map((hour) => {
+                                const active = parsedTime.hour === hour;
+                                return (
+                                  <button
+                                    key={hour}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                      const clampedMinute =
+                                        hour === 23 && parsedTime.minute > 30
+                                          ? 30
+                                          : parsedTime.minute;
+                                      updateDraft({
+                                        startTime: formatTimeHHMM(
+                                          hour * 60 + clampedMinute
+                                        ),
+                                      });
+                                    }}
+                                    className={cn(
+                                      "h-8 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer",
+                                      active
+                                        ? "bg-accent text-white shadow-xs"
+                                        : "bg-surface text-foreground hover:bg-selected hover:text-accent dark:bg-[#141412]/90"
+                                    )}
+                                  >
+                                    {String(hour).padStart(2, "0")}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {/* Minutes (:00, :15, :30, :45) */}
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] font-medium text-muted">
+                              {locale === "darija" ? "الدقائق" : "Minutes"}
+                            </p>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {TIMER_MINUTES.map((minute) => {
+                                const candidateTotal = parsedTime.hour * 60 + minute;
+                                const disabled =
+                                  candidateTotal < MIN_TIMER_MINUTES ||
+                                  candidateTotal > MAX_TIMER_MINUTES;
+                                const active =
+                                  parsedTime.minute === minute && !disabled;
+
+                                return (
+                                  <button
+                                    key={minute}
+                                    type="button"
+                                    disabled={disabled}
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                      updateDraft({
+                                        startTime: formatTimeHHMM(candidateTotal),
+                                      })
+                                    }
+                                    className={cn(
+                                      "h-8 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed",
+                                      active
+                                        ? "bg-accent text-white shadow-xs"
+                                        : "bg-surface text-foreground hover:bg-selected hover:text-accent dark:bg-[#141412]/90"
+                                    )}
+                                  >
+                                    :{String(minute).padStart(2, "0")}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
                       </motion.div>
                     )}
@@ -480,7 +758,7 @@ export function ScheduleSelector() {
                 </div>
               </BeamSurface>
 
-              {/* 3. Single-Number Durée Card (No duplication) */}
+              {/* 3. Single-Number Durée Card (Double-click edit + >4px drag threshold) */}
               <BeamSurface rounded="2xl">
                 <div
                   onWheel={(e) => {
@@ -497,32 +775,61 @@ export function ScheduleSelector() {
                   onPointerDown={(e) => {
                     if (
                       editingDuration ||
+                      e.button !== 0 ||
                       (e.target as HTMLElement).closest("button, input")
                     ) {
                       return;
                     }
                     const target = e.currentTarget;
-                    target.setPointerCapture(e.pointerId);
+                    const pointerId = e.pointerId;
                     const startY = e.clientY;
                     const startX = e.clientX;
                     const initial = durationMinutes;
+                    let isDragging = false;
+                    let lastApplied = initial;
+
                     const onMove = (ev: PointerEvent) => {
-                      const diff =
-                        Math.round((startY - ev.clientY + (ev.clientX - startX)) / 28) *
-                        60;
-                      updateDraft({
-                        durationMinutes: Math.min(720, Math.max(60, initial + diff)),
-                      });
-                    };
-                    const onUp = (ev: PointerEvent) => {
-                      if (target.hasPointerCapture(ev.pointerId)) {
-                        target.releasePointerCapture(ev.pointerId);
+                      if (ev.pointerId !== pointerId) return;
+                      const dx = ev.clientX - startX;
+                      const dy = startY - ev.clientY;
+                      if (!isDragging) {
+                        if (Math.hypot(dx, dy) <= 4) return;
+                        isDragging = true;
+                        try {
+                          target.setPointerCapture(pointerId);
+                        } catch {
+                          // Pointer already released
+                        }
                       }
-                      target.removeEventListener("pointermove", onMove);
-                      target.removeEventListener("pointerup", onUp);
+                      const deltaPx = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
+                      const diff = Math.round(deltaPx / 24) * 60;
+                      const nextMinutes = Math.min(
+                        720,
+                        Math.max(60, initial + diff)
+                      );
+                      if (nextMinutes !== lastApplied) {
+                        lastApplied = nextMinutes;
+                        updateDraft({ durationMinutes: nextMinutes });
+                      }
                     };
-                    target.addEventListener("pointermove", onMove);
-                    target.addEventListener("pointerup", onUp);
+
+                    const cleanup = (ev: PointerEvent) => {
+                      if (ev.pointerId !== pointerId) return;
+                      if (isDragging && target.hasPointerCapture(pointerId)) {
+                        try {
+                          target.releasePointerCapture(pointerId);
+                        } catch {
+                          // Ignore if already released
+                        }
+                      }
+                      window.removeEventListener("pointermove", onMove);
+                      window.removeEventListener("pointerup", cleanup);
+                      window.removeEventListener("pointercancel", cleanup);
+                    };
+
+                    window.addEventListener("pointermove", onMove);
+                    window.addEventListener("pointerup", cleanup);
+                    window.addEventListener("pointercancel", cleanup);
                   }}
                   className="flex min-h-[60px] items-center justify-between gap-2 px-3.5 py-2.5 select-none"
                 >
@@ -540,13 +847,15 @@ export function ScheduleSelector() {
                           durationMinutes: Math.max(60, durationMinutes - 60),
                         })
                       }
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected disabled:opacity-35 cursor-pointer"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Minus className="h-3.5 w-3.5" />
                     </button>
 
                     <div
-                      onDoubleClick={() => {
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
                         setDurationDraft(String(currentHours));
                         setEditingDuration(true);
                       }}
@@ -555,36 +864,28 @@ export function ScheduleSelector() {
                           ? "كليكي جوج مرات باش تكتب السوايع"
                           : "Double-cliquez pour saisir"
                       }
-                      className="group flex items-baseline gap-1 rounded-xl px-2 py-0.5 hover:bg-selected/60 cursor-ns-resize"
+                      className="group flex items-baseline gap-1 rounded-xl px-2 py-0.5 hover:bg-selected/60 touch-none cursor-grab active:cursor-grabbing"
                     >
                       {editingDuration ? (
                         <input
+                          ref={durationInputRef}
                           type="number"
                           min={1}
                           max={12}
                           autoFocus
                           value={durationDraft}
                           onChange={(e) => setDurationDraft(e.target.value)}
-                          onBlur={() => {
-                            const hrs = Number.parseInt(durationDraft, 10);
-                            if (!Number.isNaN(hrs)) {
-                              updateDraft({
-                                durationMinutes: Math.min(
-                                  720,
-                                  Math.max(60, hrs * 60)
-                                ),
-                              });
-                            }
-                            setEditingDuration(false);
-                          }}
+                          onBlur={commitDurationDraft}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
-                              (e.target as HTMLInputElement).blur();
+                              commitDurationDraft();
                             }
-                            if (e.key === "Escape") setEditingDuration(false);
+                            if (e.key === "Escape") {
+                              setEditingDuration(false);
+                            }
                           }}
                           aria-label="Durée en heures"
-                          className="w-12 rounded-lg border border-accent bg-background text-center text-[18px] font-bold text-accent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          className="w-12 select-text rounded-lg border border-accent bg-background text-center text-[18px] font-bold text-accent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                         />
                       ) : (
                         <span className="inline-flex items-baseline gap-1 text-[20px] font-bold text-accent border-b border-dashed border-transparent group-hover:border-accent/45">
@@ -604,7 +905,7 @@ export function ScheduleSelector() {
                           durationMinutes: Math.min(720, durationMinutes + 60),
                         })
                       }
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected disabled:opacity-35 cursor-pointer"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>

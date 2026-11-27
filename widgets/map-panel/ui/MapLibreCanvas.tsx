@@ -123,6 +123,7 @@ export function MapLibreCanvas({
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(
     null
   );
+  const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
 
   const rawCoords = (
     plan.route.geometry as { coordinates?: unknown[] } | null
@@ -316,6 +317,10 @@ export function MapLibreCanvas({
   const hoveredPlace = hoveredPlaceId
     ? validPlaces.find((p) => p.id === hoveredPlaceId) ?? null
     : null;
+  const hoveredThumbUrl =
+    hoveredPlace?.imageUrl && failedThumbUrl !== hoveredPlace.imageUrl
+      ? hoveredPlace.imageUrl
+      : null;
 
   return (
     <div className="relative h-full min-h-[340px] w-full rounded-[18px] overflow-hidden">
@@ -373,17 +378,30 @@ export function MapLibreCanvas({
               left: hoverPoint.x,
               top: hoverPoint.y,
             }}
-            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[calc(100%+18px)] w-52 rounded-2xl border border-border bg-background/95 p-2.5 shadow-xl backdrop-blur-md"
+            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[calc(100%+18px)] w-60 rounded-2xl border border-border bg-background/95 p-2.5 shadow-xl backdrop-blur-md"
           >
-            <p className="truncate text-xs font-bold text-foreground">
-              {hoveredPlace.name}
-            </p>
-            <p className="truncate text-[11px] text-muted">
-              {hoveredPlace.category}
-              {hoveredPlace.cost.maxCentimes
-                ? ` · ${centimesToMad(hoveredPlace.cost.maxCentimes)} DH`
-                : ""}
-            </p>
+            <div className="flex items-center gap-2.5">
+              {hoveredThumbUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={hoveredThumbUrl}
+                  alt={hoveredPlace.name}
+                  onError={() => setFailedThumbUrl(hoveredThumbUrl)}
+                  className="h-11 w-11 shrink-0 rounded-xl border border-border/60 object-cover"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-foreground">
+                  {hoveredPlace.name}
+                </p>
+                <p className="truncate text-[11px] text-muted">
+                  {hoveredPlace.category}
+                  {hoveredPlace.cost.maxCentimes
+                    ? ` · ${centimesToMad(hoveredPlace.cost.maxCentimes)} DH`
+                    : ""}
+                </p>
+              </div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

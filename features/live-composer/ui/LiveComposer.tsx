@@ -174,7 +174,7 @@ export function LiveComposer({ locale, isUpdating, onSubmit }: LiveComposerProps
             onClick={() => submitText(value)}
             disabled={!value.trim() || isUpdating}
             aria-label="Envoyer"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-all hover:opacity-90 disabled:opacity-35 cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-all hover:opacity-90 disabled:opacity-35 disabled:hover:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <ArrowUp className="h-4.5 w-4.5" />
           </button>

@@ -17,6 +17,7 @@ import {
   getRouteMorocco,
   searchTinyFish,
 } from "@/shared/api/providers";
+import { resolvePlaceImage } from "@/shared/api/providers/place-image.server";
 import { MOROCCAN_CITIES } from "@/shared/config/cities";
 import { getServerEnv } from "@/shared/config/env.server";
 import type { Locale } from "@/shared/i18n";
@@ -25,15 +26,38 @@ import { calculateGroupBudgetCentimes } from "@/shared/lib/money";
 const CandidateStopSchema = z.object({
   name: z.string().min(1),
   category: z.string().min(1),
-  searchQueryForAddress: z.string().min(1),
-  description: z.string().min(1),
-  reason: z.string().min(1),
+  searchQueryForAddress: z
+    .string()
+    .min(1)
+    .describe(
+      "Detailed street address, neighborhood, or landmark query in Morocco (e.g. 'Avenue Mohammed VI, Guéliz, Marrakech') for accurate geocoding and display."
+    ),
+  description: z
+    .string()
+    .min(1)
+    .describe(
+      "Detailed 1-2 sentence description of the place, atmosphere, and signature highlights based on verified web details."
+    ),
+  reason: z
+    .string()
+    .min(1)
+    .describe(
+      "Personalized explanation of why this stop fits the group, budget, schedule, and interests."
+    ),
   estimatedMinMad: z.number().int().nonnegative(),
   estimatedMaxMad: z.number().int().nonnegative(),
-  openingHours: z.string().nullable(),
+  openingHours: z
+    .string()
+    .nullable()
+    .describe(
+      "Real opening hours when known or found via search_web/fetch_page (e.g. '09:00 - 23:00' or 'Mar-Dim 10:00 - 18:00'); null only if genuinely unknown."
+    ),
   startsAt: z.string().regex(/^\d{2}:\d{2}$/),
   endsAt: z.string().regex(/^\d{2}:\d{2}$/),
-  sourceUrls: z.array(z.string()).default([]),
+  sourceUrls: z
+    .array(z.string())
+    .default([])
+    .describe("Exact public URLs returned by search_web or fetch_page for this stop."),
 });
 
 const CandidateItinerarySchema = z.object({
@@ -252,10 +276,12 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
 
   const systemPrompt = isDarija
     ? `You are Fin Nmchiw?, a Moroccan outing planner. Respond in natural, clear Moroccan Darija (العربية المغربية الساهلة).
-Use search_web to find REAL places in ${cityName}, Morocco. Do not invent fake URLs.
+Use search_web (and fetch_page when helpful) to find REAL places in ${cityName}, Morocco. Do not invent fake URLs.
+For every stop, provide a detailed description, accurate neighborhood/street searchQueryForAddress, real openingHours when known or found, and exact sourceUrls from search results.
 After searching, output a structured itinerary matching the user's budget (${budgetMad} MAD/person), duration (${durationHours}h starting at ${preferences.startTime}), group (${preferences.group}, ${preferences.people} people), and interests (${preferences.interests.join(", ")}).`
     : `You are Fin Nmchiw?, a Moroccan outing planner. Respond in clear, natural French.
-Use search_web to find REAL places in ${cityName}, Morocco. Do not invent fake URLs.
+Use search_web (and fetch_page when helpful) to find REAL places in ${cityName}, Morocco. Do not invent fake URLs.
+For every stop, provide a detailed description, accurate street/neighborhood searchQueryForAddress, real openingHours when known or found, and exact sourceUrls from search results.
 After searching, output a structured itinerary matching the user's budget (${budgetMad} MAD/person), duration (${durationHours}h starting at ${preferences.startTime}), group (${preferences.group}, ${preferences.people} people), and interests (${preferences.interests.join(", ")}).`;
 
   const userPrompt =
@@ -310,75 +336,116 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
   const places: Place[] = [];
   const stops: Stop[] = [];
 
-  for (let i = 0; i < candidate.stops.length; i++) {
-    const item = candidate.stops[i];
-    const placeId = `place-${i + 1}`;
-    let lat: number | null = null;
-    let lon: number | null = null;
-    let address: string | null = `${cityName}, Maroc`;
+  const IMAGE_BATCH_TIMEOUT_MS = 6000;
+  const imageAbortController = new AbortController();
+  const onSignalAbort = () => imageAbortController.abort(signal.reason);
+  if (signal.aborted) {
+    imageAbortController.abort(signal.reason);
+  } else {
+    signal.addEventListener("abort", onSignalAbort, { once: true });
+  }
+  const imageTimeoutId = setTimeout(() => {
+    imageAbortController.abort(new Error("Place image resolution timed out"));
+  }, IMAGE_BATCH_TIMEOUT_MS);
 
-    if (geocodeCallCount < env.MAX_GEOCODE_CALLS_PER_RUN) {
-      geocodeCallCount += 1;
-      try {
-        const matches = await geocodeMorocco({
-          text: `${item.searchQueryForAddress}, ${cityName}`,
-          size: 1,
-        });
-        if (matches[0]) {
-          lat = matches[0].latitude;
-          lon = matches[0].longitude;
-          address = matches[0].label;
+  const resolvedImagesPromise = Promise.all(
+    candidate.stops.map((item) =>
+      resolvePlaceImage({
+        name: item.name,
+        city: cityName,
+        sourceUrls: item.sourceUrls,
+        signal: imageAbortController.signal,
+      }).catch(() => ({ imageUrl: null, attribution: null }))
+    )
+  );
+
+  try {
+    for (let i = 0; i < candidate.stops.length; i++) {
+      const item = candidate.stops[i];
+      const placeId = `place-${i + 1}`;
+      let lat: number | null = null;
+      let lon: number | null = null;
+      let address: string | null = `${cityName}, Maroc`;
+
+      if (geocodeCallCount < env.MAX_GEOCODE_CALLS_PER_RUN) {
+        geocodeCallCount += 1;
+        try {
+          const matches = await geocodeMorocco({
+            text: `${item.searchQueryForAddress}, ${cityName}`,
+            size: 1,
+          });
+          if (matches[0]) {
+            lat = matches[0].latitude;
+            lon = matches[0].longitude;
+            address = matches[0].label;
+          }
+        } catch {
+          // Leave coordinates null if geocoder fails rather than fabricating
         }
-      } catch {
-        // Leave coordinates null if geocoder fails rather than fabricating
       }
-    }
 
-    // Fallback to city center offset only if Pelias had no match for a valid city
-    if (lat === null || lon === null) {
-      address = `${item.searchQueryForAddress}, ${cityName}`;
-    }
+      // Fallback to city-qualified query only if Pelias had no match
+      if (lat === null || lon === null) {
+        address = item.searchQueryForAddress
+          .toLowerCase()
+          .includes(cityName.toLowerCase())
+          ? item.searchQueryForAddress
+          : `${item.searchQueryForAddress}, ${cityName}`;
+      }
 
-    const matchedSourceIds = sourcesList
-      .filter((s) => item.sourceUrls.includes(s.url))
-      .map((s) => s.id);
-    const finalSourceIds =
-      matchedSourceIds.length > 0
-        ? matchedSourceIds
-        : sourcesList[i]
-          ? [sourcesList[i].id]
-          : [];
+      const matchedSourceIds = sourcesList
+        .filter((s) => item.sourceUrls.includes(s.url))
+        .map((s) => s.id);
+      const finalSourceIds =
+        matchedSourceIds.length > 0
+          ? matchedSourceIds
+          : sourcesList[i]
+            ? [sourcesList[i].id]
+            : [];
 
-    places.push({
-      id: placeId,
-      name: item.name,
-      category: item.category,
-      address,
-      latitude: lat,
-      longitude: lon,
-      description: item.description,
-      reason: item.reason,
-      imageUrl: null,
-      imageAttribution: null,
-      openingHours: item.openingHours,
-      checkedAt: nowIso,
-      cost: {
-        minCentimes: item.estimatedMinMad * 100,
-        maxCentimes: Math.max(item.estimatedMinMad, item.estimatedMaxMad) * 100,
-        basis: "per_person",
-        status: finalSourceIds.length > 0 ? "estimated" : "unknown",
+      places.push({
+        id: placeId,
+        name: item.name,
+        category: item.category,
+        address,
+        latitude: lat,
+        longitude: lon,
+        description: item.description,
+        reason: item.reason,
+        imageUrl: null,
+        imageAttribution: null,
+        openingHours: item.openingHours,
+        checkedAt: nowIso,
+        cost: {
+          minCentimes: item.estimatedMinMad * 100,
+          maxCentimes: Math.max(item.estimatedMinMad, item.estimatedMaxMad) * 100,
+          basis: "per_person",
+          status: finalSourceIds.length > 0 ? "estimated" : "unknown",
+          sourceIds: finalSourceIds,
+        },
         sourceIds: finalSourceIds,
-      },
-      sourceIds: finalSourceIds,
-    });
+      });
 
-    stops.push({
-      id: `stop-${i + 1}`,
-      placeId,
-      startsAt: item.startsAt,
-      endsAt: item.endsAt,
-      travelFromPreviousMinutes: i === 0 ? 0 : 10,
-    });
+      stops.push({
+        id: `stop-${i + 1}`,
+        placeId,
+        startsAt: item.startsAt,
+        endsAt: item.endsAt,
+        travelFromPreviousMinutes: i === 0 ? 0 : 10,
+      });
+    }
+
+    const resolvedImages = await resolvedImagesPromise;
+    for (let i = 0; i < places.length; i++) {
+      places[i] = {
+        ...places[i],
+        imageUrl: resolvedImages[i]?.imageUrl ?? null,
+        imageAttribution: resolvedImages[i]?.attribution ?? null,
+      };
+    }
+  } finally {
+    clearTimeout(imageTimeoutId);
+    signal.removeEventListener("abort", onSignalAbort);
   }
 
   emit({
@@ -529,11 +596,12 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
             ? "فابور"
             : "Gratuit"
           : `${Math.round((p.cost.maxCentimes ?? 0) / 100)} DH`;
+      const imageArg = p.imageUrl ? `, ${JSON.stringify(p.imageUrl)}` : "";
       return `p${idx} = PlaceCard(${JSON.stringify(p.name)}, ${JSON.stringify(
         p.category
       )}, ${JSON.stringify(p.address ?? cityName)}, ${JSON.stringify(costStr)}, ${JSON.stringify(
         p.reason
-      )})`;
+      )}${imageArg})`;
     }),
     ...(sourcesList.length > 0
       ? [

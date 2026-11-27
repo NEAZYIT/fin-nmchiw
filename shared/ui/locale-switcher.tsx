@@ -52,7 +52,7 @@ export function LocaleSwitcher() {
         <div
           role="listbox"
           aria-label="Language"
-          className="absolute right-0 mt-2 w-44 rounded-2xl border border-border bg-background p-1.5 shadow-lg z-50"
+          className="absolute ltr:right-0 rtl:left-0 mt-2 w-44 rounded-2xl border border-border bg-background p-1.5 shadow-lg z-50"
         >
           {LOCALE_OPTIONS.map((option) => {
             const active = option.value === locale;

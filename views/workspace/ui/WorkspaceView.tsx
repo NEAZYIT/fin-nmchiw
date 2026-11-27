@@ -6,7 +6,6 @@ import {
   Coffee,
   Compass,
   Landmark,
-  Loader2,
   Map as MapIcon,
   MapPin,
   Maximize2,
@@ -16,7 +15,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { Place, PlanCommittedPayload } from "@/entities/outing";
 import { LiveComposer } from "@/features/live-composer";
 import { PlaceDetailSheet } from "@/features/place-detail";
@@ -27,16 +26,23 @@ import { cn } from "@/shared/lib/cn";
 import { centimesToMad } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
 import { BeamSurface, Button, StreamingText } from "@/shared/ui";
+import { AIPresenceIndicator, type AIPresenceStage } from "@/shared/ui/ai-presence";
 import { OutingOpenUIRenderer } from "@/shared/ui/openui";
 import { Header } from "@/widgets/header";
 import { MapPanel } from "@/widgets/map-panel";
 
-function getPlaceIcon(category: string) {
+function renderPlaceIcon(category: string, className: string) {
   const lower = category.toLowerCase();
-  if (lower.includes("restaurant") || lower.includes("مطعم")) return Utensils;
-  if (lower.includes("café") || lower.includes("قهوة")) return Coffee;
-  if (lower.includes("historique") || lower.includes("ثقافة")) return Landmark;
-  return MapPin;
+  if (lower.includes("restaurant") || lower.includes("مطعم")) {
+    return <Utensils className={className} />;
+  }
+  if (lower.includes("café") || lower.includes("قهوة")) {
+    return <Coffee className={className} />;
+  }
+  if (lower.includes("historique") || lower.includes("ثقافة")) {
+    return <Landmark className={className} />;
+  }
+  return <MapPin className={className} />;
 }
 
 function formatCost(place: Place, freeLabel: string): string {
@@ -49,6 +55,47 @@ function formatCost(place: Place, freeLabel: string): string {
   if (max !== null) return `${centimesToMad(max)} DH`;
   if (min !== null) return `${centimesToMad(min)} DH`;
   return "~";
+}
+
+function ItineraryPlaceThumbnail({
+  place,
+  isActive,
+}: {
+  place: Place;
+  isActive: boolean;
+}) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImage = Boolean(place.imageUrl) && failedUrl !== place.imageUrl;
+
+  if (showImage && place.imageUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={place.imageUrl}
+        alt={place.name}
+        onError={() => setFailedUrl(place.imageUrl)}
+        className={cn(
+          "mt-0.5 h-14 w-14 shrink-0 rounded-xl border object-cover transition-all",
+          isActive
+            ? "border-accent ring-2 ring-accent/25"
+            : "border-border/70"
+        )}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border transition-colors",
+        isActive
+          ? "border-accent/40 bg-accent text-white"
+          : "border-border bg-surface text-accent"
+      )}
+    >
+      {renderPlaceIcon(place.category, "h-4.5 w-4.5")}
+    </div>
+  );
 }
 
 export function WorkspaceView() {
@@ -67,11 +114,14 @@ export function WorkspaceView() {
 
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [splitPercent, setSplitPercent] = useState(50);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
   const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
   const [detailPlaceId, setDetailPlaceId] = useState<string | null>(null);
   const [isRevising, setIsRevising] = useState(false);
   const [revisionStatus, setRevisionStatus] = useState<string | null>(null);
+  const [revisionStage, setRevisionStage] = useState<AIPresenceStage | string>("revise");
   const reviseAbortRef = useRef<AbortController | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
 
   const dict = dictionaries[locale];
 
@@ -102,6 +152,7 @@ export function WorkspaceView() {
     reviseAbortRef.current = controller;
 
     setIsRevising(true);
+    setRevisionStage("revise");
     setRevisionStatus(
       locale === "darija" ? "كنعدل البرنامج ديالك..." : "Mise à jour du programme..."
     );
@@ -120,6 +171,14 @@ export function WorkspaceView() {
         locale,
         signal: controller.signal,
         onEvent: (event) => {
+          if (event.taskId) {
+            setRevisionStage(event.taskId);
+          } else if (event.type === "search.sources") {
+            setRevisionStage("search");
+          } else if (event.type === "text.delta") {
+            setRevisionStage("thinking");
+          }
+
           if (
             (event.type === "task.started" || event.type === "tool.started") &&
             event.label
@@ -223,6 +282,7 @@ export function WorkspaceView() {
       }
       setIsRevising(false);
       setRevisionStatus(null);
+      setRevisionStage("revise");
     }
   };
 
@@ -237,7 +297,7 @@ export function WorkspaceView() {
 
   if (!plan) {
     return (
-      <div className="flex min-h-dvh flex-col bg-background">
+      <div className="flex min-h-dvh flex-col bg-background lg:h-dvh lg:overflow-hidden">
         <Header />
         <div className="mx-auto w-full max-w-3xl flex-1 space-y-4 px-4 py-8">
           <div className="h-14 w-72 animate-pulse rounded-2xl bg-surface" />
@@ -253,7 +313,10 @@ export function WorkspaceView() {
   const detailPlace = plan.places.find((p) => p.id === detailPlaceId) ?? null;
 
   return (
-    <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
+    <div
+      dir={dict.dir}
+      className="flex min-h-dvh flex-col bg-background text-foreground lg:h-dvh lg:overflow-hidden"
+    >
       <Header />
 
       {/* Screen 09: Place Details Drawer (desktop) / Bottom Sheet (mobile) */}
@@ -270,22 +333,28 @@ export function WorkspaceView() {
 
       {/* Max 2 Columns: 1 centered ChatGPT-style flow, or mouse-resizable 2-column split */}
       <main
-        className={cn(
-          "mx-auto flex w-full flex-1 flex-col px-4 pb-6 pt-2 sm:px-8",
-          isMapOpen ? "max-w-[1600px] lg:flex-row lg:gap-0" : "max-w-3xl"
-        )}
+        ref={mainRef}
+        className="relative mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col px-4 pb-4 pt-2 sm:px-8 lg:flex-row lg:justify-center lg:overflow-hidden"
       >
         {/* Column 1: Unified Conversational Itinerary + Bottom Composer */}
-        <div
-          style={isMapOpen ? { flexBasis: `${splitPercent}%` } : undefined}
-          className={cn(
-            "flex flex-col justify-between min-w-0",
+        <motion.div
+          layout="position"
+          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+          style={
             isMapOpen
-              ? "lg:h-[calc(100dvh-6.2rem)] lg:shrink-0 lg:pr-3"
-              : "flex-1 min-h-[calc(100dvh-6.2rem)]"
+              ? ({ "--split": `${splitPercent}%` } as CSSProperties)
+              : undefined
+          }
+          className={cn(
+            "flex min-h-0 flex-1 flex-col justify-between min-w-0 lg:h-full",
+            !isDraggingSplit &&
+              "lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)]",
+            isMapOpen
+              ? "lg:w-[var(--split)] lg:flex-none lg:shrink-0 lg:pr-3"
+              : "lg:w-[48rem] lg:max-w-full lg:flex-none"
           )}
         >
-          <div className="scrollbar-modern flex-1 space-y-5 overflow-y-auto pb-6 pr-1">
+          <div className="scrollbar-modern min-h-0 flex-1 space-y-5 overflow-y-auto pb-6 pr-1">
             {/* Outing Header */}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -372,7 +441,6 @@ export function WorkspaceView() {
                 if (!place) return null;
                 const isSelected = selectedPlaceId === place.id;
                 const isHovered = hoveredPlaceId === place.id;
-                const Icon = getPlaceIcon(place.category);
 
                 return (
                   <motion.div
@@ -402,7 +470,7 @@ export function WorkspaceView() {
                         <button
                           type="button"
                           onClick={() => {
-                            if (isSelected) {
+                            if (isSelected && detailPlaceId === place.id) {
                               setSelectedPlaceId(null);
                               setDetailPlaceId(null);
                               return;
@@ -413,16 +481,10 @@ export function WorkspaceView() {
                           className="flex w-full items-center justify-between gap-3 rounded-[15px] p-3.5 text-left cursor-pointer"
                         >
                           <div className="flex items-start gap-3 min-w-0">
-                            <div
-                              className={cn(
-                                "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors",
-                                isSelected || isHovered
-                                  ? "border-accent/40 bg-accent text-white"
-                                  : "border-border bg-surface text-accent"
-                              )}
-                            >
-                              <Icon className="h-4.5 w-4.5" />
-                            </div>
+                            <ItineraryPlaceThumbnail
+                              place={place}
+                              isActive={isSelected || isHovered}
+                            />
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
                                 <span className="text-[11px] font-bold text-accent">
@@ -484,47 +546,51 @@ export function WorkspaceView() {
 
             {/* Chat follow-up messages + OpenUI Renderer + inline revision activity */}
             {(messages.length > 0 || isRevising) && (
-              <div className="space-y-3 pt-2">
-                {messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={cn(
-                      "rounded-2xl px-4 py-3 text-[14px] leading-relaxed",
-                      msg.role === "user"
-                        ? "ml-auto max-w-[85%] bg-foreground text-background"
-                        : "mr-auto w-full max-w-[95%] bg-surface/85 border border-border/80 text-foreground space-y-3"
-                    )}
-                  >
-                    {msg.role === "assistant" ? (
-                      <>
-                        {msg.content && (
-                          <StreamingText
-                            text={msg.content}
-                            isStreaming={Boolean(msg.isStreaming)}
-                          />
-                        )}
-                        {msg.openui && (
-                          <OutingOpenUIRenderer
-                            response={msg.openui}
-                            isStreaming={Boolean(msg.isStreaming)}
-                            onActionPrompt={handleRevisionSubmit}
-                          />
-                        )}
-                      </>
-                    ) : (
-                      msg.content
-                    )}
-                  </div>
-                ))}
+              <div className="space-y-5 pt-2">
+                {messages.map((msg) =>
+                  msg.role === "user" ? (
+                    <div
+                      key={msg.id}
+                      className="ms-auto max-w-[85%] rounded-2xl bg-foreground px-4 py-2.5 text-[14px] leading-relaxed text-background"
+                    >
+                      {msg.content}
+                    </div>
+                  ) : (
+                    <div
+                      key={msg.id}
+                      className="w-full space-y-3.5 text-[16px] leading-relaxed text-foreground"
+                    >
+                      {msg.content && (
+                        <StreamingText
+                          text={msg.content}
+                          isStreaming={Boolean(msg.isStreaming)}
+                          className="text-[16px] leading-relaxed text-foreground"
+                        />
+                      )}
+                      {msg.openui && (
+                        <OutingOpenUIRenderer
+                          response={msg.openui}
+                          isStreaming={Boolean(msg.isStreaming)}
+                          onActionPrompt={handleRevisionSubmit}
+                        />
+                      )}
+                    </div>
+                  )
+                )}
                 {isRevising && (
-                  <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium text-muted">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                    <span>
-                      {revisionStatus ??
+                  <div className="pt-1">
+                    <AIPresenceIndicator
+                      stage={revisionStage}
+                      label={
+                        revisionStatus ??
                         (locale === "darija"
                           ? "كنعدل البرنامج ديالك..."
-                          : "Mise à jour du programme en cours...")}
-                    </span>
+                          : "Mise à jour du programme en cours...")
+                      }
+                      isActive={true}
+                      compact
+                      size={32}
+                    />
                   </div>
                 )}
               </div>
@@ -532,69 +598,72 @@ export function WorkspaceView() {
           </div>
 
           {/* Sticky Bottom Expandable Composer */}
-          <div className="sticky bottom-0 z-20 bg-gradient-to-t from-background via-background to-background/80 pt-3 pb-[env(safe-area-inset-bottom)]">
+          <div className="sticky bottom-0 z-20 shrink-0 bg-gradient-to-t from-background via-background to-background/80 pt-3 pb-[env(safe-area-inset-bottom)]">
             <LiveComposer
               locale={locale}
               isUpdating={isRevising}
               onSubmit={handleRevisionSubmit}
             />
           </div>
-        </div>
+        </motion.div>
 
-        {/* Draggable Split Handle (desktop) */}
-        {isMapOpen && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Redimensionner la carte"
-            onPointerDown={(e) => {
-              const container = e.currentTarget.parentElement;
-              if (!container) return;
-              const rect = container.getBoundingClientRect();
-              const onMove = (ev: PointerEvent) => {
-                const next = ((ev.clientX - rect.left) / rect.width) * 100;
-                const adjusted = dict.dir === "rtl" ? 100 - next : next;
-                setSplitPercent(Math.min(68, Math.max(34, adjusted)));
-              };
-              const onUp = () => {
-                window.removeEventListener("pointermove", onMove);
-                window.removeEventListener("pointerup", onUp);
-              };
-              window.addEventListener("pointermove", onMove);
-              window.addEventListener("pointerup", onUp);
-            }}
-            className="hidden lg:flex w-4 shrink-0 cursor-col-resize items-center justify-center group select-none"
-          >
-            <span className="h-14 w-1 rounded-full bg-border transition-colors group-hover:bg-accent" />
-          </div>
-        )}
-
-        {/* Column 2: Expandable Split Map Panel (only when opened, max 2 columns) */}
-        <AnimatePresence>
+        {/* Column 2: Expandable Split Map Panel + Draggable Handle (smooth popLayout + blur) */}
+        <AnimatePresence mode="popLayout" initial={false}>
           {isMapOpen && (
             <motion.div
-              initial={{ opacity: 0, filter: "blur(8px)", x: 24 }}
-              animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-              exit={{ opacity: 0, filter: "blur(8px)", x: 24 }}
-              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-4 min-w-0 flex-1 lg:mt-0 lg:h-[calc(100dvh-6.2rem)] lg:pl-1"
+              key="split-map-panel"
+              initial={{ opacity: 0, filter: "blur(10px)", x: 24, scale: 0.985 }}
+              animate={{ opacity: 1, filter: "blur(0px)", x: 0, scale: 1 }}
+              exit={{ opacity: 0, filter: "blur(10px)", x: 24, scale: 0.985 }}
+              transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+              className="mt-4 flex min-w-0 flex-1 items-stretch lg:mt-0 lg:h-full lg:min-h-0"
             >
-              <MapPanel
-                plan={plan}
-                selectedPlaceId={selectedPlaceId}
-                hoveredPlaceId={hoveredPlaceId}
-                onSelectPlace={(id) => {
-                  if (selectedPlaceId === id) {
-                    setSelectedPlaceId(null);
-                    setDetailPlaceId(null);
-                    return;
-                  }
-                  setSelectedPlaceId(id);
-                  setDetailPlaceId(id);
+              {/* Draggable Split Handle (desktop) */}
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Redimensionner la carte"
+                onPointerDown={() => {
+                  const container = mainRef.current;
+                  if (!container) return;
+                  const rect = container.getBoundingClientRect();
+                  setIsDraggingSplit(true);
+                  const onMove = (ev: PointerEvent) => {
+                    const next = ((ev.clientX - rect.left) / rect.width) * 100;
+                    const adjusted = dict.dir === "rtl" ? 100 - next : next;
+                    setSplitPercent(Math.min(68, Math.max(34, adjusted)));
+                  };
+                  const onUp = () => {
+                    setIsDraggingSplit(false);
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                  };
+                  window.addEventListener("pointermove", onMove);
+                  window.addEventListener("pointerup", onUp);
                 }}
-                onHoverPlace={setHoveredPlaceId}
-                onClose={() => setIsMapOpen(false)}
-              />
+                className="hidden lg:flex w-4 shrink-0 cursor-col-resize items-center justify-center group select-none"
+              >
+                <span className="h-14 w-1 rounded-full bg-border transition-colors group-hover:bg-accent" />
+              </div>
+
+              <div className="min-w-0 flex-1 lg:h-full lg:min-h-0 lg:pl-1">
+                <MapPanel
+                  plan={plan}
+                  selectedPlaceId={selectedPlaceId}
+                  hoveredPlaceId={hoveredPlaceId}
+                  onSelectPlace={(id) => {
+                    if (selectedPlaceId === id && detailPlaceId === id) {
+                      setSelectedPlaceId(null);
+                      setDetailPlaceId(null);
+                      return;
+                    }
+                    setSelectedPlaceId(id);
+                    setDetailPlaceId(id);
+                  }}
+                  onHoverPlace={setHoveredPlaceId}
+                  onClose={() => setIsMapOpen(false)}
+                />
+              </div>
             </motion.div>
           )}
         </AnimatePresence>
