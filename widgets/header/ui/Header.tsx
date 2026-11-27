@@ -1,0 +1,39 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { dictionaries } from "@/shared/i18n";
+import { useOutingStore } from "@/shared/store";
+import { LocaleSwitcher, ThemeToggle } from "@/shared/ui";
+
+export function Header() {
+  const locale = useOutingStore((s) => s.locale);
+  const dict = dictionaries[locale];
+
+  return (
+    <header className="relative z-30 w-full bg-transparent">
+      <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-8 lg:px-12">
+        <Link
+          href="/"
+          prefetch={true}
+          aria-label={dict.brand.name}
+          className="inline-flex items-center rounded-xl py-1 transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Image
+            src="/images/logo.png"
+            alt={dict.brand.name}
+            width={240}
+            height={60}
+            priority
+            className="h-9 w-auto object-contain sm:h-10 dark:invert dark:hue-rotate-180"
+          />
+        </Link>
+
+        <div className="flex items-center gap-2.5">
+          <ThemeToggle />
+          <LocaleSwitcher />
+        </div>
+      </div>
+    </header>
+  );
+}

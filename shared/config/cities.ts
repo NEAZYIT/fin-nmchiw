@@ -1,0 +1,133 @@
+export interface MoroccanCity {
+  id: string;
+  name: string;
+  nameDarija: string;
+  region: string;
+  countryCode: "MA";
+  center: [number, number]; // [longitude, latitude]
+  accentColor: string;
+  featured: boolean;
+}
+
+export const MOROCCAN_CITIES: MoroccanCity[] = [
+  {
+    id: "tanger",
+    name: "Tanger",
+    nameDarija: "طنجة",
+    region: "Tanger-Tétouan-Al Hoceïma",
+    countryCode: "MA",
+    center: [-5.813, 35.767],
+    accentColor: "#1265D8",
+    featured: true,
+  },
+  {
+    id: "rabat",
+    name: "Rabat",
+    nameDarija: "الرباط",
+    region: "Rabat-Salé-Kénitra",
+    countryCode: "MA",
+    center: [-6.8498, 34.0209],
+    accentColor: "#C27D38",
+    featured: true,
+  },
+  {
+    id: "casablanca",
+    name: "Casablanca",
+    nameDarija: "الدار البيضاء",
+    region: "Casablanca-Settat",
+    countryCode: "MA",
+    center: [-7.5898, 33.5731],
+    accentColor: "#2E6F95",
+    featured: true,
+  },
+  {
+    id: "marrakech",
+    name: "Marrakech",
+    nameDarija: "مراكش",
+    region: "Marrakech-Safi",
+    countryCode: "MA",
+    center: [-7.9811, 31.6295],
+    accentColor: "#C45B3B",
+    featured: true,
+  },
+  {
+    id: "agadir",
+    name: "Agadir",
+    nameDarija: "أكادير",
+    region: "Souss-Massa",
+    countryCode: "MA",
+    center: [-9.5981, 30.4278],
+    accentColor: "#1B85B8",
+    featured: true,
+  },
+  {
+    id: "fes",
+    name: "Fès",
+    nameDarija: "فاس",
+    region: "Fès-Meknès",
+    countryCode: "MA",
+    center: [-5.0078, 34.0181],
+    accentColor: "#B08439",
+    featured: true,
+  },
+  {
+    id: "chefchaouen",
+    name: "Chefchaouen",
+    nameDarija: "شفشاون",
+    region: "Tanger-Tétouan-Al Hoceïma",
+    countryCode: "MA",
+    center: [-5.2636, 35.1688],
+    accentColor: "#2563EB",
+    featured: false,
+  },
+  {
+    id: "essaouira",
+    name: "Essaouira",
+    nameDarija: "الصويرة",
+    region: "Marrakech-Safi",
+    countryCode: "MA",
+    center: [-9.7595, 31.5085],
+    accentColor: "#0284C7",
+    featured: false,
+  },
+  {
+    id: "tetouan",
+    name: "Tétouan",
+    nameDarija: "تطوان",
+    region: "Tanger-Tétouan-Al Hoceïma",
+    countryCode: "MA",
+    center: [-5.3684, 35.5889],
+    accentColor: "#3B82F6",
+    featured: false,
+  },
+  {
+    id: "meknes",
+    name: "Meknès",
+    nameDarija: "مكناس",
+    region: "Fès-Meknès",
+    countryCode: "MA",
+    center: [-5.5473, 33.8935],
+    accentColor: "#92400E",
+    featured: false,
+  },
+  {
+    id: "ouarzazate",
+    name: "Ouarzazate",
+    nameDarija: "ورزازات",
+    region: "Drâa-Tafilalet",
+    countryCode: "MA",
+    center: [-6.8934, 30.9189],
+    accentColor: "#B45309",
+    featured: false,
+  },
+  {
+    id: "el-jadida",
+    name: "El Jadida",
+    nameDarija: "الجديدة",
+    region: "Casablanca-Settat",
+    countryCode: "MA",
+    center: [-8.5007, 33.2316],
+    accentColor: "#0369A1",
+    featured: false,
+  },
+];

@@ -1,0 +1,125 @@
+import "server-only";
+import { getServerEnv } from "@/shared/config/env.server";
+
+export interface GeocodeCandidate {
+  id: string;
+  name: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  locality: string | null;
+  countryCode: string | null;
+}
+
+export interface RouteResult {
+  distanceMeters: number;
+  durationSeconds: number;
+  geometry: {
+    type: "LineString";
+    coordinates: [number, number][];
+  };
+}
+
+/**
+ * Geocodes a place query scoped to Morocco (MA) using HeiGIT Pelias v1.
+ */
+export async function geocodeMorocco(params: {
+  text: string;
+  size?: number;
+}): Promise<GeocodeCandidate[]> {
+  const env = getServerEnv();
+  const url = new URL(`${env.GEOCODING_BASE_URL.replace(/\/$/, "")}/search`);
+  url.searchParams.set("text", params.text);
+  url.searchParams.set("boundary.country", "MA");
+  url.searchParams.set("size", String(params.size ?? 5));
+
+  const response = await fetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Authorization: env.OPENROUTESERVICE_API_KEY,
+      Accept: "application/json",
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`HeiGIT Pelias geocoding failed with HTTP ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    features?: Array<{
+      geometry?: { coordinates?: [number, number] };
+      properties?: {
+        id?: string;
+        name?: string;
+        label?: string;
+        locality?: string;
+        country_a?: string;
+      };
+    }>;
+  };
+
+  return (data.features ?? [])
+    .filter((f) => Array.isArray(f.geometry?.coordinates) && f.geometry.coordinates.length >= 2)
+    .map((f, index) => {
+      const [lon, lat] = f.geometry!.coordinates!;
+      return {
+        id: f.properties?.id ?? `pelias-${index}`,
+        name: f.properties?.name ?? params.text,
+        label: f.properties?.label ?? params.text,
+        longitude: lon,
+        latitude: lat,
+        locality: f.properties?.locality ?? null,
+        countryCode: f.properties?.country_a ?? null,
+      };
+    });
+}
+
+/**
+ * Computes a route between [longitude, latitude] waypoints using HeiGIT OpenRouteService v2.
+ */
+export async function getRouteMorocco(params: {
+  coordinates: [number, number][];
+  profile?: "driving-car" | "foot-walking";
+}): Promise<RouteResult> {
+  if (params.coordinates.length < 2) {
+    throw new Error("At least 2 coordinates are required to compute a route");
+  }
+
+  const env = getServerEnv();
+  const profile = params.profile ?? "driving-car";
+  const endpoint = `${env.OPENROUTESERVICE_BASE_URL.replace(/\/$/, "")}/directions/${profile}/geojson`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: env.OPENROUTESERVICE_API_KEY,
+      "Content-Type": "application/json",
+      Accept: "application/json, application/geo+json",
+    },
+    body: JSON.stringify({ coordinates: params.coordinates }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    throw new Error(`HeiGIT ORS routing failed with HTTP ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    features?: Array<{
+      geometry?: { type: "LineString"; coordinates: [number, number][] };
+      properties?: { summary?: { distance?: number; duration?: number } };
+    }>;
+  };
+
+  const feature = data.features?.[0];
+  if (!feature?.geometry || !feature.properties?.summary) {
+    throw new Error("HeiGIT ORS returned no route geometry");
+  }
+
+  return {
+    distanceMeters: Math.round(feature.properties.summary.distance ?? 0),
+    durationSeconds: Math.round(feature.properties.summary.duration ?? 0),
+    geometry: feature.geometry,
+  };
+}
