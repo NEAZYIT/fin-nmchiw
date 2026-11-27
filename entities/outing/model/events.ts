@@ -1,0 +1,48 @@
+import type { Plan, Source } from "./schemas";
+
+export type ActivityEventType =
+  | "run.started"
+  | "task.started"
+  | "task.completed"
+  | "task.failed"
+  | "tool.started"
+  | "tool.completed"
+  | "tool.failed"
+  | "search.sources"
+  | "plan.committed"
+  | "run.completed"
+  | "run.failed";
+
+export interface WebSearchStepPayload {
+  id: string;
+  label: string;
+  query?: string;
+  brand?: string;
+  meta?: string;
+  agent?: "Orchestrator" | "Discovery" | "Geo" | "Budget";
+  sources?: Array<{
+    id: string;
+    title: string;
+    domain: string;
+    url: string;
+    snippet?: string;
+  }>;
+}
+
+export interface ActivityEvent {
+  runId: string;
+  sequence: number;
+  timestamp: string;
+  type: ActivityEventType;
+  taskId?: string;
+  toolCallId?: string;
+  label?: string;
+  agent?: string;
+  payload?: unknown;
+}
+
+export interface PlanCommittedPayload {
+  plan: Plan;
+  summary: string;
+  sources: Source[];
+}

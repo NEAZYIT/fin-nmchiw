@@ -16,11 +16,12 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import type { Place } from "@/entities/outing";
+import { useEffect, useRef, useState } from "react";
+import type { Place, PlanCommittedPayload } from "@/entities/outing";
 import { LiveComposer } from "@/features/live-composer";
 import { PlaceDetailSheet } from "@/features/place-detail";
-import { buildMockPlan, reviseMockPlan } from "@/shared/api/fixtures/mock-outing";
+import { buildMockPlan } from "@/shared/api/fixtures/mock-outing";
+import { streamOutingRun } from "@/shared/api/outing-stream";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import { centimesToMad } from "@/shared/lib/money";
@@ -63,9 +64,12 @@ export function WorkspaceView() {
   const resetOuting = useOutingStore((s) => s.resetOuting);
 
   const [isMapOpen, setIsMapOpen] = useState(false);
+  const [splitPercent, setSplitPercent] = useState(50);
   const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
   const [detailPlaceId, setDetailPlaceId] = useState<string | null>(null);
   const [isRevising, setIsRevising] = useState(false);
+  const [revisionStatus, setRevisionStatus] = useState<string | null>(null);
+  const reviseAbortRef = useRef<AbortController | null>(null);
 
   const dict = dictionaries[locale];
 
@@ -76,11 +80,12 @@ export function WorkspaceView() {
   }, [draft, hasHydrated, locale, plan, setPlan]);
 
   const handleReset = () => {
+    reviseAbortRef.current?.abort();
     resetOuting();
     router.push("/");
   };
 
-  const handleRevisionSubmit = (text: string) => {
+  const handleRevisionSubmit = async (text: string) => {
     if (!plan || isRevising) return;
 
     addMessage({
@@ -90,18 +95,72 @@ export function WorkspaceView() {
       createdAt: new Date().toISOString(),
     });
 
+    reviseAbortRef.current?.abort();
+    const controller = new AbortController();
+    reviseAbortRef.current = controller;
+
     setIsRevising(true);
-    window.setTimeout(() => {
-      const { plan: revisedPlan, summary } = reviseMockPlan(plan, text, locale);
-      setPlan(revisedPlan);
-      addMessage({
-        id: `a-${Date.now() + 1}`,
-        role: "assistant",
-        content: summary,
-        createdAt: new Date().toISOString(),
+    setRevisionStatus(
+      locale === "darija" ? "كنعدل البرنامج ديالك..." : "Mise à jour du programme..."
+    );
+
+    try {
+      await streamOutingRun({
+        mode: "revise",
+        preferences: plan.preferences,
+        currentPlan: plan,
+        instruction: text,
+        locale,
+        signal: controller.signal,
+        onEvent: (event) => {
+          if (
+            (event.type === "task.started" || event.type === "tool.started") &&
+            event.label
+          ) {
+            setRevisionStatus(event.label);
+          }
+
+          if (event.type === "plan.committed" && event.payload) {
+            const committed = event.payload as PlanCommittedPayload;
+            setPlan(committed.plan);
+            addMessage({
+              id: `a-${Date.now() + 1}`,
+              role: "assistant",
+              content: committed.summary,
+              createdAt: new Date().toISOString(),
+            });
+          }
+
+          if (event.type === "run.failed") {
+            addMessage({
+              id: `a-err-${Date.now() + 1}`,
+              role: "assistant",
+              content:
+                event.label ??
+                (locale === "darija"
+                  ? "وقع مشكل في التعديل، البرنامج القديم بقى محفوظ."
+                  : "La modification a échoué, votre programme précédent est conservé."),
+              createdAt: new Date().toISOString(),
+            });
+          }
+        },
       });
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        addMessage({
+          id: `a-err-${Date.now() + 1}`,
+          role: "assistant",
+          content:
+            locale === "darija"
+              ? "تعذر الاتصال بالخادم، البرنامج السابق بقى محفوظ."
+              : "Erreur réseau pendant la mise à jour. Le plan précédent est conservé.",
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } finally {
       setIsRevising(false);
-    }, 550);
+      setRevisionStatus(null);
+    }
   };
 
   const handleFindAlternative = (place: Place) => {
@@ -146,19 +205,20 @@ export function WorkspaceView() {
         onFindAlternative={handleFindAlternative}
       />
 
-      {/* Max 2 Columns: 1 centered ChatGPT-style flow, or 2-column split when Map is opened */}
+      {/* Max 2 Columns: 1 centered ChatGPT-style flow, or mouse-resizable 2-column split */}
       <main
         className={cn(
           "mx-auto flex w-full flex-1 flex-col px-4 pb-6 pt-2 sm:px-8",
-          isMapOpen ? "max-w-[1600px] lg:grid lg:grid-cols-12 lg:gap-6" : "max-w-3xl"
+          isMapOpen ? "max-w-[1600px] lg:flex-row lg:gap-0" : "max-w-3xl"
         )}
       >
         {/* Column 1: Unified Conversational Itinerary + Bottom Composer */}
         <div
+          style={isMapOpen ? { flexBasis: `${splitPercent}%` } : undefined}
           className={cn(
-            "flex flex-col justify-between",
+            "flex flex-col justify-between min-w-0",
             isMapOpen
-              ? "lg:col-span-6 lg:h-[calc(100dvh-6.2rem)]"
+              ? "lg:h-[calc(100dvh-6.2rem)] lg:shrink-0 lg:pr-3"
               : "flex-1 min-h-[calc(100dvh-6.2rem)]"
           )}
         >
@@ -379,9 +439,10 @@ export function WorkspaceView() {
                   <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium text-muted">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                     <span>
-                      {locale === "darija"
-                        ? "كنعدل البرنامج ديالك..."
-                        : "Mise à jour du programme en cours..."}
+                      {revisionStatus ??
+                        (locale === "darija"
+                          ? "كنعدل البرنامج ديالك..."
+                          : "Mise à jour du programme en cours...")}
                     </span>
                   </div>
                 )}
@@ -399,6 +460,34 @@ export function WorkspaceView() {
           </div>
         </div>
 
+        {/* Draggable Split Handle (desktop) */}
+        {isMapOpen && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionner la carte"
+            onPointerDown={(e) => {
+              const container = e.currentTarget.parentElement;
+              if (!container) return;
+              const rect = container.getBoundingClientRect();
+              const onMove = (ev: PointerEvent) => {
+                const next = ((ev.clientX - rect.left) / rect.width) * 100;
+                const adjusted = dict.dir === "rtl" ? 100 - next : next;
+                setSplitPercent(Math.min(68, Math.max(34, adjusted)));
+              };
+              const onUp = () => {
+                window.removeEventListener("pointermove", onMove);
+                window.removeEventListener("pointerup", onUp);
+              };
+              window.addEventListener("pointermove", onMove);
+              window.addEventListener("pointerup", onUp);
+            }}
+            className="hidden lg:flex w-4 shrink-0 cursor-col-resize items-center justify-center group select-none"
+          >
+            <span className="h-14 w-1 rounded-full bg-border transition-colors group-hover:bg-accent" />
+          </div>
+        )}
+
         {/* Column 2: Expandable Split Map Panel (only when opened, max 2 columns) */}
         <AnimatePresence>
           {isMapOpen && (
@@ -407,7 +496,7 @@ export function WorkspaceView() {
               animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
               exit={{ opacity: 0, filter: "blur(8px)", x: 24 }}
               transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-4 lg:col-span-6 lg:mt-0 lg:h-[calc(100dvh-6.2rem)]"
+              className="mt-4 min-w-0 flex-1 lg:mt-0 lg:h-[calc(100dvh-6.2rem)] lg:pl-1"
             >
               <MapPanel
                 plan={plan}

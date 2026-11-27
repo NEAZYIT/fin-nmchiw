@@ -1,16 +1,28 @@
 "use client";
 
+import { AlertCircle, RotateCcw } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { BoardTaskList, BoardWebSearch } from "@/features/ai-activity";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  PlanCommittedPayload,
+  Preferences,
+  WebSearchStepPayload,
+} from "@/entities/outing";
+import {
+  BoardTaskList,
+  BoardWebSearch,
+  type WebSearchResultItem,
+} from "@/features/ai-activity";
 import {
   buildMockPlan,
   getMockPrepTasks,
-  getMockSearchSteps,
+  type MockSearchStep,
 } from "@/shared/api/fixtures/mock-outing";
+import { streamOutingRun } from "@/shared/api/outing-stream";
 import { dictionaries } from "@/shared/i18n";
 import { centimesToMad } from "@/shared/lib/money";
+import { resolveDayPresetDate } from "@/shared/lib/time";
 import { useOutingStore } from "@/shared/store";
 import { Button } from "@/shared/ui";
 import { OpenUIHeading } from "@/shared/ui/openui";
@@ -21,68 +33,143 @@ export function PreparingView() {
   const locale = useOutingStore((s) => s.locale);
   const draft = useOutingStore((s) => s.draft);
   const setPlan = useOutingStore((s) => s.setPlan);
+  const addMessage = useOutingStore((s) => s.addMessage);
 
   const dict = dictionaries[locale];
   const cityName = draft.city?.name ?? "Tanger";
   const tasks = useMemo(() => getMockPrepTasks(locale, cityName), [locale, cityName]);
-  const searchSteps = useMemo(
-    () => getMockSearchSteps(locale, cityName),
-    [locale, cityName]
-  );
 
   const [activeTaskIndex, setActiveTaskIndex] = useState(0);
+  const [searchSteps, setSearchSteps] = useState<MockSearchStep[]>([]);
+  const [results, setResults] = useState<WebSearchResultItem[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isRunning, setIsRunning] = useState(true);
+  const abortRef = useRef<AbortController | null>(null);
 
-  const mockResults = useMemo(
-    () => [
-      {
-        id: "r1",
-        domain: "ousortir.ma",
-        title: `Les meilleurs cafés et tables à ${cityName}`,
-        snippet: `Sélection d'adresses locales à ${cityName} avec terrasses, prix moyens et avis vérifiés.`,
-        url: "https://ousortir.ma/",
-      },
-      {
-        id: "r2",
-        domain: "visitmorocco.com",
-        title: `Que faire à ${cityName} cet après-midi ?`,
-        snippet: `Idées de balades, monuments historiques et parcours piétons à ${cityName}.`,
-        url: "https://www.visitmorocco.com/",
-      },
-      {
-        id: "r3",
-        domain: "barcelo.com",
-        title: `Les plus beaux spots pour le coucher de soleil à ${cityName}`,
-        snippet: `Points de vue panoramiques et cafés en bord de mer pour profiter de la fin de journée.`,
-        url: "https://www.barcelo.com/",
-      },
-    ],
-    [cityName]
-  );
+  const buildPreferences = useCallback((): Preferences => {
+    return {
+      city: draft.city ?? { id: "tanger", name: "Tanger", countryCode: "MA" },
+      group: draft.group,
+      people: draft.people,
+      date: draft.date || resolveDayPresetDate("today"),
+      startTime: draft.startTime || "15:00",
+      timeZone: "Africa/Casablanca",
+      durationMinutes: draft.durationMinutes || 240,
+      budgetPerPersonCentimes: draft.budgetPerPersonCentimes || 20000,
+      currency: "MAD",
+      interests:
+        draft.interests.length > 0 ? draft.interests : ["restaurants", "walks"],
+    };
+  }, [draft]);
+
+  const startLiveRun = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setErrorMsg(null);
+    setIsRunning(true);
+    setActiveTaskIndex(0);
+    setSearchSteps([]);
+    setResults([]);
+
+    try {
+      await streamOutingRun({
+        mode: "generate",
+        preferences: buildPreferences(),
+        locale,
+        signal: controller.signal,
+        onEvent: (event) => {
+          if (event.type === "task.started" && event.taskId) {
+            const idx = tasks.findIndex((t) => t.id === event.taskId);
+            if (idx !== -1) setActiveTaskIndex(idx);
+          }
+
+          if (event.type === "task.completed" && event.taskId) {
+            const idx = tasks.findIndex((t) => t.id === event.taskId);
+            if (idx !== -1) setActiveTaskIndex(idx + 1);
+          }
+
+          if (event.type === "search.sources" && event.payload) {
+            const step = event.payload as WebSearchStepPayload;
+            setSearchSteps((prev) => [
+              ...prev,
+              {
+                id: step.id,
+                label: step.label,
+                query: step.query ?? step.label,
+                brand: step.brand ?? "web",
+                meta: step.meta ?? "",
+              },
+            ]);
+            if (step.sources?.length) {
+              setResults((prev) => {
+                const existing = new Set(prev.map((r) => r.url));
+                const next = step.sources!
+                  .filter((s) => !existing.has(s.url))
+                  .map((s) => ({
+                    id: s.id,
+                    title: s.title,
+                    domain: s.domain,
+                    snippet: s.snippet ?? "",
+                    url: s.url,
+                  }));
+                return [...prev, ...next];
+              });
+            }
+          }
+
+          if (event.type === "plan.committed" && event.payload) {
+            const committed = event.payload as PlanCommittedPayload;
+            setPlan(committed.plan);
+            addMessage({
+              id: `a-init-${Date.now()}`,
+              role: "assistant",
+              content: committed.summary,
+              createdAt: new Date().toISOString(),
+            });
+            setActiveTaskIndex(tasks.length);
+            setIsRunning(false);
+            window.setTimeout(() => {
+              router.push("/plan");
+            }, 350);
+          }
+
+          if (event.type === "run.failed") {
+            setErrorMsg(
+              event.label ?? "Impossible de préparer la sortie pour le moment."
+            );
+            setIsRunning(false);
+          }
+        },
+      });
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return;
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Erreur réseau pendant la préparation."
+      );
+      setIsRunning(false);
+    }
+  }, [addMessage, buildPreferences, locale, router, setPlan, tasks]);
 
   useEffect(() => {
     router.prefetch("/plan");
-    const timer = window.setInterval(() => {
-      setActiveTaskIndex((prev) => {
-        if (prev >= tasks.length) {
-          window.clearInterval(timer);
-          return prev;
-        }
-        return prev + 1;
-      });
-    }, 650);
+    const startId = window.setTimeout(() => {
+      void startLiveRun();
+    }, 0);
+    return () => {
+      window.clearTimeout(startId);
+      abortRef.current?.abort();
+    };
+  }, [router, startLiveRun]);
 
-    return () => window.clearInterval(timer);
-  }, [router, tasks.length]);
-
-  useEffect(() => {
-    if (activeTaskIndex < tasks.length) return;
-    const plan = buildMockPlan(draft, locale);
-    setPlan(plan);
-    const navTimeout = window.setTimeout(() => {
-      router.push("/plan");
-    }, 450);
-    return () => window.clearTimeout(navTimeout);
-  }, [activeTaskIndex, draft, locale, router, setPlan, tasks.length]);
+  const handleUseFixtureFallback = () => {
+    const fallbackPlan = buildMockPlan(draft, locale);
+    setPlan(fallbackPlan);
+    router.push("/plan");
+  };
 
   const durationHours = Math.round((draft.durationMinutes || 240) / 60);
   const budgetMad = centimesToMad(draft.budgetPerPersonCentimes || 20000);
@@ -130,6 +217,35 @@ export function PreparingView() {
           </div>
         </div>
 
+        {errorMsg && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-foreground">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle className="h-5 w-5 shrink-0 text-red-500" />
+              <span>{errorMsg}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void startLiveRun()}
+                className="rounded-full"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{dict.common.retry}</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleUseFixtureFallback}
+                className="rounded-full"
+              >
+                <span>Mode démonstration</span>
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="lg:col-span-6">
             <BoardTaskList
@@ -150,9 +266,9 @@ export function PreparingView() {
               sourcesLabel={dict.preparingPage.sourcesTitle}
               thinkingLabel={dict.preparingPage.thinkingLabel}
               steps={searchSteps}
-              revealedCount={Math.min(searchSteps.length, activeTaskIndex + 1)}
-              results={mockResults}
-              isThinking={activeTaskIndex < tasks.length}
+              revealedCount={results.length}
+              results={results}
+              isThinking={isRunning}
             />
           </div>
         </div>
@@ -161,7 +277,10 @@ export function PreparingView() {
           <Button
             type="button"
             variant="ghost"
-            onClick={() => router.push("/onboarding")}
+            onClick={() => {
+              abortRef.current?.abort();
+              router.push("/onboarding");
+            }}
           >
             {dict.common.cancel}
           </Button>

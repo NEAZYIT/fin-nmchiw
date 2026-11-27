@@ -1,0 +1,55 @@
+import type { ActivityEvent, Plan, Preferences } from "@/entities/outing";
+import type { Locale } from "@/shared/i18n";
+
+export async function streamOutingRun(params: {
+  mode: "generate" | "revise";
+  preferences: Preferences;
+  currentPlan?: Plan | null;
+  instruction?: string;
+  locale: Locale;
+  signal: AbortSignal;
+  onEvent: (event: ActivityEvent) => void;
+}): Promise<void> {
+  const response = await fetch("/api/outing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: params.mode,
+      preferences: params.preferences,
+      currentPlan: params.currentPlan ?? null,
+      instruction: params.instruction,
+      locale: params.locale,
+    }),
+    signal: params.signal,
+  });
+
+  if (!response.ok || !response.body) {
+    throw new Error(`HTTP ${response.status} from /api/outing`);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    let newlineIdx = buffer.indexOf("\n");
+    while (newlineIdx !== -1) {
+      const line = buffer.slice(0, newlineIdx).trim();
+      buffer = buffer.slice(newlineIdx + 1);
+      if (line) {
+        const event = JSON.parse(line) as ActivityEvent;
+        params.onEvent(event);
+      }
+      newlineIdx = buffer.indexOf("\n");
+    }
+  }
+
+  if (buffer.trim()) {
+    const event = JSON.parse(buffer.trim()) as ActivityEvent;
+    params.onEvent(event);
+  }
+}

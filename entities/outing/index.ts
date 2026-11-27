@@ -1,4 +1,10 @@
 export {
+  type ActivityEvent,
+  type ActivityEventType,
+  type PlanCommittedPayload,
+  type WebSearchStepPayload,
+} from "./model/events";
+export {
   EstimateSchema,
   PlaceSchema,
   PlanSchema,
