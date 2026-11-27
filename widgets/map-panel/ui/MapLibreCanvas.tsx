@@ -27,7 +27,7 @@ export function MapLibreCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<
-    Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement }>
+    Map<string, { marker: maplibregl.Marker; pill: HTMLSpanElement }>
   >(new Map());
 
   const validPlaces = plan.places.filter(
@@ -37,6 +37,9 @@ export function MapLibreCanvas({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+
+    // Point MapLibre to static worker in /public so Turbopack never fails worker resolution
+    maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
 
     const firstCenter: [number, number] = validPlaces[0]
       ? [validPlaces[0].longitude, validPlaces[0].latitude]
@@ -97,21 +100,28 @@ export function MapLibreCanvas({
 
     const markerMap = markersRef.current;
     validPlaces.forEach((place, idx) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.textContent = String(idx + 1);
-      btn.className =
-        "flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#1265D8] text-xs font-bold text-white shadow-md transition-transform duration-150 hover:scale-115 cursor-pointer";
-      btn.setAttribute("aria-label", place.name);
-      btn.addEventListener("click", () => onSelectPlace(place.id));
-      btn.addEventListener("mouseenter", () => onHoverPlace?.(place.id));
-      btn.addEventListener("mouseleave", () => onHoverPlace?.(null));
+      // Outer wrapper owned by MapLibre (never mutate its transform!)
+      const wrapper = document.createElement("button");
+      wrapper.type = "button";
+      wrapper.className = "cursor-pointer bg-transparent border-0 p-0";
+      wrapper.setAttribute("aria-label", place.name);
 
-      const marker = new maplibregl.Marker({ element: btn })
+      // Inner pill that we safely scale & style on hover/select
+      const pill = document.createElement("span");
+      pill.textContent = String(idx + 1);
+      pill.className =
+        "flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#1265D8] text-xs font-bold text-white shadow-md transition-all duration-150";
+      wrapper.appendChild(pill);
+
+      wrapper.addEventListener("click", () => onSelectPlace(place.id));
+      wrapper.addEventListener("mouseenter", () => onHoverPlace?.(place.id));
+      wrapper.addEventListener("mouseleave", () => onHoverPlace?.(null));
+
+      const marker = new maplibregl.Marker({ element: wrapper })
         .setLngLat([place.longitude, place.latitude])
         .addTo(map);
 
-      markerMap.set(place.id, { marker, el: btn });
+      markerMap.set(place.id, { marker, pill });
     });
 
     mapRef.current = map;
@@ -127,25 +137,25 @@ export function MapLibreCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.id]);
 
-  // Sync active/hovered marker highlight & smooth pan
+  // Sync active/hovered inner pill style & smooth pan
   useEffect(() => {
     const map = mapRef.current;
     const focusId = hoveredPlaceId ?? selectedPlaceId;
 
-    for (const [id, { el }] of markersRef.current.entries()) {
+    for (const [id, { marker, pill }] of markersRef.current.entries()) {
       const isSelected = id === selectedPlaceId;
       const isHovered = id === hoveredPlaceId;
-      el.style.transform = isHovered
-        ? "scale(1.28)"
+      pill.style.transform = isHovered
+        ? "scale(1.25)"
         : isSelected
-          ? "scale(1.18)"
+          ? "scale(1.15)"
           : "scale(1)";
-      el.style.backgroundColor = isHovered
+      pill.style.backgroundColor = isHovered
         ? "#0f4fb3"
         : isSelected
           ? "#151515"
           : "#1265D8";
-      el.style.zIndex = isHovered || isSelected ? "20" : "10";
+      marker.getElement().style.zIndex = isHovered || isSelected ? "20" : "10";
     }
 
     if (map && focusId) {

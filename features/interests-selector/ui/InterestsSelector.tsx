@@ -51,6 +51,16 @@ export function InterestsSelector() {
   };
 
   const handleSurprise = () => {
+    const pool = INTEREST_OPTIONS.map((o) => o.id);
+    const currentKey = [...draft.interests].sort().join(",");
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const shuffled = [...pool].sort(() => Math.random() - 0.5);
+      const pick = shuffled.slice(0, 3);
+      if ([...pick].sort().join(",") !== currentKey) {
+        updateDraft({ interests: pick });
+        return;
+      }
+    }
     updateDraft({ interests: ["restaurants", "walks", "sunset"] });
   };
 

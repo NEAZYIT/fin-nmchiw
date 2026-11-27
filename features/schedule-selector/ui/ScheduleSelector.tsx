@@ -6,7 +6,9 @@ import {
   CalendarRange,
   Check,
   Clock,
+  Minus,
   Moon,
+  Plus,
   SlidersHorizontal,
   Sun,
   Sunrise,
@@ -24,7 +26,7 @@ import {
   type SlotPreset,
 } from "@/shared/lib/time";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface } from "@/shared/ui";
+import { BeamSurface, RollingNumber } from "@/shared/ui";
 import { OpenUIHeading } from "@/shared/ui/openui";
 
 const DAY_OPTIONS: Array<{ id: DayPreset; icon: typeof Calendar }> = [
@@ -306,24 +308,69 @@ export function ScheduleSelector() {
             </BeamSurface>
 
             <BeamSurface rounded="2xl">
-              <label className="flex flex-col gap-1.5 px-4 py-3 text-xs font-medium text-muted">
-                <span>Durée (heures)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={12}
-                  value={Math.max(1, Math.round(durationMinutes / 60))}
-                  onChange={(e) => {
-                    const hrs = Number.parseInt(e.target.value, 10);
-                    if (!Number.isNaN(hrs)) {
+              <div
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 60 : -60;
+                  updateDraft({
+                    durationMinutes: Math.min(720, Math.max(60, durationMinutes + delta)),
+                  });
+                }}
+                onPointerDown={(e) => {
+                  const startY = e.clientY;
+                  const startX = e.clientX;
+                  const initial = durationMinutes;
+                  const onMove = (ev: PointerEvent) => {
+                    const diff = Math.round(((startY - ev.clientY) + (ev.clientX - startX)) / 24) * 60;
+                    updateDraft({
+                      durationMinutes: Math.min(720, Math.max(60, initial + diff)),
+                    });
+                  };
+                  const onUp = () => {
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                  };
+                  window.addEventListener("pointermove", onMove);
+                  window.addEventListener("pointerup", onUp);
+                }}
+                className="flex flex-col gap-1.5 px-4 py-2.5 select-none cursor-ns-resize"
+              >
+                <span className="text-xs font-medium text-muted">
+                  {locale === "darija" ? "المدة (ساعات)" : "Durée (glisser / scroll)"}
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    aria-label="Moins"
+                    onClick={() =>
                       updateDraft({
-                        durationMinutes: Math.min(720, Math.max(60, hrs * 60)),
-                      });
+                        durationMinutes: Math.max(60, durationMinutes - 60),
+                      })
                     }
-                  }}
-                  className="bg-transparent text-[15px] font-semibold text-foreground focus:outline-none"
-                />
-              </label>
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected cursor-pointer"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <div className="flex items-baseline gap-1 text-[18px] font-bold text-accent">
+                    <RollingNumber
+                      value={Math.max(1, Math.round(durationMinutes / 60))}
+                    />
+                    <span className="text-xs text-muted">h</span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Plus"
+                    onClick={() =>
+                      updateDraft({
+                        durationMinutes: Math.min(720, durationMinutes + 60),
+                      })
+                    }
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             </BeamSurface>
           </motion.div>
         )}

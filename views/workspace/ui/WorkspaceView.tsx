@@ -1,19 +1,16 @@
 "use client";
 
 import {
-  Calendar,
   ChevronRight,
   Clock,
   Coffee,
-  Coins,
   Compass,
   Landmark,
+  Loader2,
   Map as MapIcon,
   MapPin,
   Maximize2,
-  Plus,
   RotateCcw,
-  Send,
   Tag,
   Utensils,
 } from "lucide-react";
@@ -21,7 +18,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Place } from "@/entities/outing";
-import { buildMockPlan } from "@/shared/api/fixtures/mock-outing";
+import { LiveComposer } from "@/features/live-composer";
+import { PlaceDetailSheet } from "@/features/place-detail";
+import { buildMockPlan, reviseMockPlan } from "@/shared/api/fixtures/mock-outing";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import { centimesToMad } from "@/shared/lib/money";
@@ -65,7 +64,9 @@ export function WorkspaceView() {
 
   const [isMapOpen, setIsMapOpen] = useState(false);
   const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
-  const [input, setInput] = useState("");
+  const [detailPlaceId, setDetailPlaceId] = useState<string | null>(null);
+  const [isRevising, setIsRevising] = useState(false);
+
   const dict = dictionaries[locale];
 
   useEffect(() => {
@@ -79,26 +80,37 @@ export function WorkspaceView() {
     router.push("/");
   };
 
-  const handleSendPrompt = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed) return;
+  const handleRevisionSubmit = (text: string) => {
+    if (!plan || isRevising) return;
+
     addMessage({
       id: `u-${Date.now()}`,
       role: "user",
-      content: trimmed,
+      content: text,
       createdAt: new Date().toISOString(),
     });
-    addMessage({
-      id: `a-${Date.now() + 1}`,
-      role: "assistant",
-      content:
-        locale === "darija"
-          ? "فهمت الطلب ديالك! في المرحلة الجاية غنربطو التعديل المباشر مع Gemini."
-          : "Bien reçu ! La modification en direct du programme sera connectée à l'étape suivante.",
-      createdAt: new Date().toISOString(),
-    });
-    setInput("");
+
+    setIsRevising(true);
+    window.setTimeout(() => {
+      const { plan: revisedPlan, summary } = reviseMockPlan(plan, text, locale);
+      setPlan(revisedPlan);
+      addMessage({
+        id: `a-${Date.now() + 1}`,
+        role: "assistant",
+        content: summary,
+        createdAt: new Date().toISOString(),
+      });
+      setIsRevising(false);
+    }, 550);
+  };
+
+  const handleFindAlternative = (place: Place) => {
+    setDetailPlaceId(null);
+    handleRevisionSubmit(
+      locale === "darija"
+        ? `بدل ليا ${place.name} بشي بلاصة أخرى أرخص`
+        : `Trouver une alternative moins chère à ${place.name}`
+    );
   };
 
   if (!plan) {
@@ -116,15 +128,23 @@ export function WorkspaceView() {
 
   const durationHours = Math.round(plan.preferences.durationMinutes / 60);
   const maxPerPerson = centimesToMad(plan.budget.maxPerPersonCentimes ?? 0);
-  const suggestions = [
-    { id: "cheaper", label: dict.workspacePage.suggestions.cheaper, icon: Coins },
-    { id: "add", label: dict.workspacePage.suggestions.addActivity, icon: Plus },
-    { id: "duration", label: dict.workspacePage.suggestions.changeDuration, icon: Calendar },
-  ];
+  const detailPlace = plan.places.find((p) => p.id === detailPlaceId) ?? null;
 
   return (
     <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
       <Header />
+
+      {/* Screen 09: Place Details Drawer (desktop) / Bottom Sheet (mobile) */}
+      <PlaceDetailSheet
+        place={detailPlace}
+        sources={plan.sources}
+        onClose={() => setDetailPlaceId(null)}
+        onFocusMap={(placeId) => {
+          setSelectedPlaceId(placeId);
+          setIsMapOpen(true);
+        }}
+        onFindAlternative={handleFindAlternative}
+      />
 
       {/* Max 2 Columns: 1 centered ChatGPT-style flow, or 2-column split when Map is opened */}
       <main
@@ -162,6 +182,11 @@ export function WorkspaceView() {
                     <Tag className="h-3.5 w-3.5 text-accent" />
                     {maxPerPerson} DH / pers.
                   </span>
+                  {plan.revision > 1 && (
+                    <span className="rounded-full bg-selected px-2 py-0.5 text-[11px] font-semibold text-accent">
+                      v{plan.revision}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -255,7 +280,7 @@ export function WorkspaceView() {
                           type="button"
                           onClick={() => {
                             setSelectedPlaceId(place.id);
-                            if (!isMapOpen) setIsMapOpen(true);
+                            setDetailPlaceId(place.id);
                           }}
                           className="flex w-full items-center justify-between gap-3 rounded-[15px] p-3.5 text-left cursor-pointer"
                         >
@@ -329,8 +354,8 @@ export function WorkspaceView() {
               </BeamSurface>
             )}
 
-            {/* Chat follow-up messages */}
-            {messages.length > 0 && (
+            {/* Chat follow-up messages + inline revision activity */}
+            {(messages.length > 0 || isRevising) && (
               <div className="space-y-2.5 pt-2">
                 {messages.map((msg) => (
                   <div
@@ -345,51 +370,27 @@ export function WorkspaceView() {
                     {msg.content}
                   </div>
                 ))}
+                {isRevising && (
+                  <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium text-muted">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                    <span>
+                      {locale === "darija"
+                        ? "كنعدل البرنامج ديالك..."
+                        : "Mise à jour du programme en cours..."}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Sticky Bottom ChatGPT-style Composer */}
+          {/* Sticky Bottom Expandable Composer */}
           <div className="sticky bottom-0 z-20 bg-gradient-to-t from-background via-background to-background/80 pt-3 pb-[env(safe-area-inset-bottom)]">
-            <div className="mb-2.5 flex flex-wrap gap-2">
-              {suggestions.map((s) => {
-                const Icon = s.icon;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setInput(s.label)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/85 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-accent/45 hover:bg-selected cursor-pointer"
-                  >
-                    <Icon className="h-3.5 w-3.5 text-accent" />
-                    <span>{s.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <form onSubmit={handleSendPrompt}>
-              <BeamSurface rounded="2xl">
-                <div className="flex items-center gap-2 px-3.5 py-2">
-                  <input
-                    type="text"
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder={dict.workspacePage.chatPlaceholder}
-                    aria-label={dict.workspacePage.chatPlaceholder}
-                    className="h-10 flex-1 bg-transparent px-1 text-[15px] text-foreground placeholder:text-muted focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    aria-label="Envoyer"
-                    disabled={!input.trim()}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-35 cursor-pointer"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
-                </div>
-              </BeamSurface>
-            </form>
+            <LiveComposer
+              locale={locale}
+              isUpdating={isRevising}
+              onSubmit={handleRevisionSubmit}
+            />
           </div>
         </div>
 
@@ -407,7 +408,10 @@ export function WorkspaceView() {
                 plan={plan}
                 selectedPlaceId={selectedPlaceId}
                 hoveredPlaceId={hoveredPlaceId}
-                onSelectPlace={setSelectedPlaceId}
+                onSelectPlace={(id) => {
+                  setSelectedPlaceId(id);
+                  setDetailPlaceId(id);
+                }}
                 onHoverPlace={setHoveredPlaceId}
                 onClose={() => setIsMapOpen(false)}
               />

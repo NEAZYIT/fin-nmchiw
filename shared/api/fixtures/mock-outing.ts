@@ -343,3 +343,178 @@ export function buildMockPlan(draft: OutingDraft, locale: Locale): Plan {
     generatedAt: nowIso,
   };
 }
+
+/**
+ * Deterministic mock live-revision engine for Screen 10 frontend validation.
+ * Preserves city/group and atomically returns a new validated Plan revision.
+ */
+export function reviseMockPlan(
+  currentPlan: Plan,
+  instruction: string,
+  locale: Locale
+): { plan: Plan; summary: string } {
+  const lower = instruction.toLowerCase();
+  const isDarija = locale === "darija";
+  const cityName = currentPlan.preferences.city.name;
+  const baseLon = currentPlan.places[0]?.longitude ?? -5.813;
+  const baseLat = currentPlan.places[0]?.latitude ?? 35.767;
+
+  let nextPlaces = [...currentPlan.places];
+  let nextStops = [...currentPlan.stops];
+  let nextDuration = currentPlan.preferences.durationMinutes;
+  let nextBudgetCap = currentPlan.preferences.budgetPerPersonCentimes;
+  let summary = isDarija
+    ? `تم تحديث البرنامج في ${cityName} على حساب الطلب ديالك.`
+    : `Le programme à ${cityName} a été mis à jour selon votre demande.`;
+
+  const wantsCheaper =
+    lower.includes("cher") ||
+    lower.includes("100") ||
+    lower.includes("budget") ||
+    lower.includes("أرخص") ||
+    lower.includes("اقتصادي");
+
+  const wantsShorter =
+    lower.includes("2 h") ||
+    lower.includes("2h") ||
+    lower.includes("deux heures") ||
+    lower.includes("durée") ||
+    lower.includes("ساعتين") ||
+    lower.includes("المدة");
+
+  const wantsAdd =
+    lower.includes("ajouter") ||
+    lower.includes("plus") ||
+    lower.includes("زيد") ||
+    lower.includes("نشاط");
+
+  if (wantsCheaper) {
+    nextBudgetCap = 10000;
+    nextPlaces = nextPlaces.map((p, idx) =>
+      idx === 0
+        ? {
+            ...p,
+            name: isDarija ? `فطور/غداء شعبي في ${cityName}` : `Pause gourmande locale`,
+            cost: {
+              ...p.cost,
+              minCentimes: 4000,
+              maxCentimes: 5500,
+            },
+          }
+        : idx === 2
+          ? {
+              ...p,
+              cost: {
+                ...p.cost,
+                minCentimes: 2000,
+                maxCentimes: 3000,
+              },
+            }
+          : p
+    );
+    summary = isDarija
+      ? `نقصنا المصاريف! البرنامج دابا تحت 100 درهم للواحد في ${cityName}.`
+      : `Programme adapté à un budget plus léger (≤ 100 DH / pers.) tout en gardant ${cityName}.`;
+  }
+
+  if (wantsShorter && nextPlaces.length > 2) {
+    nextDuration = 120;
+    nextPlaces = nextPlaces.slice(0, 2);
+    nextStops = nextStops.slice(0, 2);
+    summary = isDarija
+      ? `قلصنا المدة لساعتين مع 2 محطات قراب في ${cityName}.`
+      : `Durée ajustée à 2 heures avec un parcours resserré de 2 étapes à ${cityName}.`;
+  } else if (wantsAdd && nextPlaces.length < 4) {
+    nextDuration = Math.min(480, nextDuration + 60);
+    const extraPlace: Place = {
+      id: `place-extra-${Date.now()}`,
+      name: isDarija ? `جولة في الكورنيش ديال ${cityName}` : `Balade sur la corniche`,
+      category: isDarija ? "مشي ومنظر" : "Balade",
+      address: `Corniche, ${cityName}`,
+      latitude: baseLat + 0.015,
+      longitude: baseLon + 0.016,
+      description: isDarija
+        ? "مشية زوينة على البحر في أجواء هادئة."
+        : "Promenade agréable en bord de mer pour prolonger la sortie.",
+      reason: isDarija
+        ? "إضافة مجانية ومناسبة لختم الخرجة."
+        : "Activité gratuite ajoutée pour compléter votre sortie.",
+      imageUrl: null,
+      imageAttribution: null,
+      openingHours: "Ouvert 24h/24",
+      checkedAt: new Date().toISOString(),
+      cost: {
+        minCentimes: 0,
+        maxCentimes: 0,
+        basis: "per_person",
+        status: "verified",
+        sourceIds: [],
+      },
+      sourceIds: [],
+    };
+    nextPlaces.push(extraPlace);
+    nextStops.push({
+      id: `stop-extra-${Date.now()}`,
+      placeId: extraPlace.id,
+      startsAt: "19:10",
+      endsAt: "20:00",
+      travelFromPreviousMinutes: 10,
+    });
+    summary = isDarija
+      ? `زدنا ليك نشاط جديد مجاني في الكورنيش ديال ${cityName}!`
+      : `Une nouvelle étape gratuite sur la corniche a été ajoutée à ${cityName}.`;
+  }
+
+  const minPerPersonCentimes = nextPlaces.reduce(
+    (sum, p) => sum + (p.cost.minCentimes ?? 0),
+    0
+  );
+  const maxPerPersonCentimes = nextPlaces.reduce(
+    (sum, p) => sum + (p.cost.maxCentimes ?? p.cost.minCentimes ?? 0),
+    0
+  );
+
+  const routeCoordinates: [number, number][] = nextPlaces
+    .filter((p) => p.latitude !== null && p.longitude !== null)
+    .map((p) => [p.longitude!, p.latitude!]);
+
+  return {
+    summary,
+    plan: {
+      ...currentPlan,
+      revision: currentPlan.revision + 1,
+      preferences: {
+        ...currentPlan.preferences,
+        durationMinutes: nextDuration,
+        budgetPerPersonCentimes: nextBudgetCap,
+      },
+      places: nextPlaces,
+      stops: nextStops,
+      budget: {
+        minPerPersonCentimes,
+        maxPerPersonCentimes,
+        minGroupCentimes: calculateGroupBudgetCentimes(
+          minPerPersonCentimes,
+          currentPlan.preferences.people
+        ),
+        maxGroupCentimes: calculateGroupBudgetCentimes(
+          maxPerPersonCentimes,
+          currentPlan.preferences.people
+        ),
+        status:
+          maxPerPersonCentimes <= nextBudgetCap
+            ? "within_estimate"
+            : "over_estimate",
+      },
+      route: {
+        ...currentPlan.route,
+        geometry:
+          routeCoordinates.length >= 2
+            ? { type: "LineString", coordinates: routeCoordinates }
+            : currentPlan.route.geometry,
+      },
+      generatedAt: new Date().toISOString(),
+    },
+  };
+}
+

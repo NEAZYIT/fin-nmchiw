@@ -88,10 +88,23 @@ export function BudgetSelector() {
 
             <div className="flex items-baseline justify-center gap-2">
               <span className="text-[36px] font-bold tabular-nums tracking-tight text-foreground">
-                <RollingNumber value={currentMad} /> DH
+                <RollingNumber value={currentMad} />
               </span>
+              <input
+                type="number"
+                min={MIN_MAD}
+                max={5000}
+                step={10}
+                value={currentMad}
+                onChange={(e) => {
+                  const val = Number.parseInt(e.target.value, 10);
+                  if (!Number.isNaN(val)) handleMadChange(val);
+                }}
+                aria-label="Montant en DH"
+                className="w-20 rounded-xl border border-border bg-surface/60 px-2 py-0.5 text-center text-[18px] font-bold tabular-nums text-accent focus:border-accent focus:outline-none"
+              />
               <span className="text-sm font-medium text-muted">
-                {dict.budgetStep.perPersonSuffix}
+                DH {dict.budgetStep.perPersonSuffix}
               </span>
             </div>
           </div>
