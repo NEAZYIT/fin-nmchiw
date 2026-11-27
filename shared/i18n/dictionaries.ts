@@ -23,7 +23,6 @@ export interface Dictionary {
     emptySearch: string;
   };
   participantsStep: {
-    aiHint: (cityName: string) => string;
     titlePrefix: string;
     titleHighlight: string;
     subtitle: string;
@@ -36,7 +35,6 @@ export interface Dictionary {
     peopleCountLabel: string;
   };
   scheduleStep: {
-    aiHint: (cityName: string, people: number) => string;
     titlePrefix: string;
     titleHighlight: string;
     subtitle: string;
@@ -60,7 +58,6 @@ export interface Dictionary {
     pastSlotHint: string;
   };
   budgetStep: {
-    aiHint: (cityName: string) => string;
     titlePrefix: string;
     titleHighlight: string;
     subtitle: string;
@@ -72,6 +69,55 @@ export interface Dictionary {
     };
     totalSummary: (people: number, totalMad: number) => string;
     estimateNote: string;
+  };
+  interestsStep: {
+    titlePrefix: string;
+    titleHighlight: string;
+    subtitle: string;
+    launchCta: string;
+    surpriseCta: string;
+    options: {
+      restaurants: string;
+      walks: string;
+      sunset: string;
+      culture: string;
+      nature: string;
+      shopping: string;
+      activities: string;
+    };
+  };
+  preparingPage: {
+    titlePrefix: string;
+    titleHighlight: string;
+    subtitle: string;
+    taskListTitle: string;
+    webSearchTitle: string;
+    sourcesTitle: string;
+    thinkingLabel: string;
+    statusDone: string;
+    statusRunning: string;
+    statusPending: string;
+  };
+  workspacePage: {
+    chatTitle: string;
+    itineraryTitlePrefix: string;
+    stopsLabel: (count: number) => string;
+    suggestionsLabel: string;
+    suggestions: {
+      cheaper: string;
+      addActivity: string;
+      changeDuration: string;
+    };
+    chatPlaceholder: string;
+    transportSummary: string;
+    totalLabel: string;
+    freeLabel: string;
+    fixtureBadge: string;
+    tabs: {
+      plan: string;
+      map: string;
+      chat: string;
+    };
   };
   common: {
     back: string;
@@ -111,8 +157,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       emptySearch: "Aucune ville marocaine trouvée pour cette recherche.",
     },
     participantsStep: {
-      aiHint: (city) =>
-        `Très bon choix pour ${city}. Précisez votre groupe pour adapter les lieux.`,
       titlePrefix: "Avec qui",
       titleHighlight: "sortez-vous ?",
       subtitle: "Aidez-nous à adapter votre sortie à votre groupe.",
@@ -125,8 +169,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       peopleCountLabel: "Nombre de personnes",
     },
     scheduleStep: {
-      aiHint: (city, people) =>
-        `Parfait pour ${people} ${people > 1 ? "personnes" : "personne"} à ${city}. Choisissez le créneau idéal.`,
       titlePrefix: "Quand souhaitez-vous",
       titleHighlight: "sortir ?",
       subtitle: "Choisissez le moment et la durée de votre sortie.",
@@ -150,8 +192,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       pastSlotHint: "Ce créneau est déjà passé aujourd'hui.",
     },
     budgetStep: {
-      aiHint: (city) =>
-        `Dernier détail avant vos envies : quel budget prévoir à ${city} ?`,
       titlePrefix: "Quel est votre",
       titleHighlight: "budget ?",
       subtitle: "Définissez un budget estimé par personne.",
@@ -165,6 +205,55 @@ export const dictionaries: Record<Locale, Dictionary> = {
         `${people} ${people > 1 ? "personnes" : "personne"} · Budget total estimé : ${total} DH`,
       estimateNote:
         "Estimations indicatives calculées localement, hors dépenses imprévues.",
+    },
+    interestsStep: {
+      titlePrefix: "Qu'avez-vous envie",
+      titleHighlight: "de faire ?",
+      subtitle: "Sélectionnez une ou plusieurs envies pour personnaliser votre sortie.",
+      launchCta: "Lancer la recherche",
+      surpriseCta: "Surprenez-moi",
+      options: {
+        restaurants: "Restaurants & cafés",
+        walks: "Balade & découverte",
+        sunset: "Vue & coucher de soleil",
+        culture: "Culture",
+        nature: "Nature",
+        shopping: "Shopping",
+        activities: "Activités",
+      },
+    },
+    preparingPage: {
+      titlePrefix: "Nous préparons votre",
+      titleHighlight: "sortie",
+      subtitle: "Analyse, recherche web et organisation de votre programme en cours.",
+      taskListTitle: "Notre IA organise votre sortie...",
+      webSearchTitle: "Recherche web en cours",
+      sourcesTitle: "Sources consultées",
+      thinkingLabel: "L'agent assemble votre itinéraire...",
+      statusDone: "Terminé",
+      statusRunning: "En cours",
+      statusPending: "À venir",
+    },
+    workspacePage: {
+      chatTitle: "Assistant de sortie",
+      itineraryTitlePrefix: "Votre sortie à",
+      stopsLabel: (count) => `${count} activités`,
+      suggestionsLabel: "Suggestions",
+      suggestions: {
+        cheaper: "Moins cher",
+        addActivity: "Ajouter une activité",
+        changeDuration: "Changer la durée",
+      },
+      chatPlaceholder: "Posez une question...",
+      transportSummary: "Transport : à pied · env. 15 min au total",
+      totalLabel: "Total",
+      freeLabel: "Gratuit",
+      fixtureBadge: "Mode démonstration — données d'exemple",
+      tabs: {
+        plan: "Programme",
+        map: "Carte",
+        chat: "Chat",
+      },
     },
     common: {
       back: "Retour",
@@ -200,8 +289,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       emptySearch: "ما لقيناش هاد المدينة، جرب سمية أخرى في المغرب.",
     },
     participantsStep: {
-      aiHint: (city) =>
-        `اختيار زوين في ${city}. قول ليا شحال بيكم باش نقادو البلايص على حسابكم.`,
       titlePrefix: "مع من",
       titleHighlight: "خارج اليوم؟",
       subtitle: "عاونا نقادو الخرجة على حساب شحال بيكم.",
@@ -214,8 +301,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       peopleCountLabel: "عدد الأشخاص",
     },
     scheduleStep: {
-      aiHint: (city, people) =>
-        `مزيان لـ ${people} في ${city}. دابا ختار الوقت والمدة اللي تناسبكم.`,
       titlePrefix: "إيمتا بغيتي",
       titleHighlight: "تخرج؟",
       subtitle: "ختار النهار، الوقيتة والمدة ديال الخرجة.",
@@ -239,8 +324,6 @@ export const dictionaries: Record<Locale, Dictionary> = {
       pastSlotHint: "هاد الوقيتة فاتت اليوم.",
     },
     budgetStep: {
-      aiHint: (city) =>
-        `بقات خطوة وحدة قبل الأنشطة: شحال بغيتي تصرف في ${city}؟`,
       titlePrefix: "شحال",
       titleHighlight: "الميزانية ديالك؟",
       subtitle: "حدد شحال تقريباً لكل واحد.",
@@ -253,6 +336,55 @@ export const dictionaries: Record<Locale, Dictionary> = {
       totalSummary: (people, total) =>
         `${people} أشخاص · الميزانية الكاملة التقريبية: ${total} درهم`,
       estimateNote: "تقديرات تقريبية محسوبة أوتوماتيكياً.",
+    },
+    interestsStep: {
+      titlePrefix: "شنو بغيتي",
+      titleHighlight: "دير اليوم؟",
+      subtitle: "ختار حاجة ولا بزاف باش نقادو ليك خرجة على ذوقك.",
+      launchCta: "بدا البحث",
+      surpriseCta: "فاجئني",
+      options: {
+        restaurants: "مطاعم وقهاوي",
+        walks: "تسارية واكتشاف",
+        sunset: "منظر وغروب الشمس",
+        culture: "ثقافة وتاريخ",
+        nature: "طبيعة",
+        shopping: "شوبينغ",
+        activities: "أنشطة",
+      },
+    },
+    preparingPage: {
+      titlePrefix: "كنوجدو ليك",
+      titleHighlight: "الخرجة ديالك",
+      subtitle: "كنقلبو في الويب وكنرتبو ليك أحسن برنامج.",
+      taskListTitle: "الذكاء الاصطناعي كينظم خرجتك...",
+      webSearchTitle: "البحث في الويب خدام",
+      sourcesTitle: "المصادر اللي تراجعو",
+      thinkingLabel: "الوكيل كيجمع ليك المسار...",
+      statusDone: "كمل",
+      statusRunning: "خدام",
+      statusPending: "جاي",
+    },
+    workspacePage: {
+      chatTitle: "المساعد ديالك",
+      itineraryTitlePrefix: "خرجتك في",
+      stopsLabel: (count) => `${count} محطات`,
+      suggestionsLabel: "اقتراحات",
+      suggestions: {
+        cheaper: "أرخص شوية",
+        addActivity: "زيد نشاط آخر",
+        changeDuration: "بدل المدة",
+      },
+      chatPlaceholder: "سولني ولا بدل شي حاجة...",
+      transportSummary: "التنقل: على الرجلين · تقريباً 15 دقيقة",
+      totalLabel: "المجموع",
+      freeLabel: "فابور",
+      fixtureBadge: "وضع العرض — بيانات تجريبية",
+      tabs: {
+        plan: "البرنامج",
+        map: "الخريطة",
+        chat: "الدردشة",
+      },
     },
     common: {
       back: "رجوع",

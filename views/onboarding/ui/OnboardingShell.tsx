@@ -16,6 +16,7 @@ interface OnboardingShellProps {
   illustrationSrc: string;
   illustrationAlt: string;
   canContinue: boolean;
+  continueLabel?: string;
   onBack: () => void;
   onContinue: () => void;
   children: ReactNode;
@@ -27,6 +28,7 @@ export function OnboardingShell({
   illustrationSrc,
   illustrationAlt,
   canContinue,
+  continueLabel,
   onBack,
   onContinue,
   children,
@@ -116,7 +118,7 @@ export function OnboardingShell({
                   onClick={() => triggerStepAction(onContinue)}
                   className="h-13 px-10 text-[16px] font-semibold"
                 >
-                  <span>{dict.common.next}</span>
+                  <span>{continueLabel ?? dict.common.next}</span>
                   <NextArrow className="h-4.5 w-4.5" />
                 </Button>
               </BeamSurface>
@@ -172,7 +174,7 @@ export function OnboardingShell({
             onClick={() => triggerStepAction(onContinue)}
             className="h-12 flex-1 text-[16px] font-semibold"
           >
-            <span>{dict.common.next}</span>
+            <span>{continueLabel ?? dict.common.next}</span>
             <NextArrow className="h-4.5 w-4.5" />
           </Button>
         </div>

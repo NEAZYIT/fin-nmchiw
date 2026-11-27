@@ -42,6 +42,7 @@ interface OutingState {
   setCity: (city: Preferences["city"] | null) => void;
   updateDraft: (patch: Partial<OutingDraft>) => void;
   setPlan: (plan: Plan | null) => void;
+  addMessage: (msg: ChatMessageItem) => void;
   setSelectedPlaceId: (placeId: string | null) => void;
   resetOuting: () => void;
 }
@@ -82,6 +83,8 @@ export const useOutingStore = create<OutingState>()(
           draft: { ...state.draft, ...patch },
         })),
       setPlan: (plan) => set({ plan }),
+      addMessage: (msg) =>
+        set((state) => ({ messages: [...state.messages, msg] })),
       setSelectedPlaceId: (selectedPlaceId) => set({ selectedPlaceId }),
       resetOuting: () =>
         set({
