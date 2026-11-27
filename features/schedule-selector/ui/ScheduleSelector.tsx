@@ -355,6 +355,23 @@ export function ScheduleSelector() {
                     <RollingNumber
                       value={Math.max(1, Math.round(durationMinutes / 60))}
                     />
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={Math.max(1, Math.round(durationMinutes / 60))}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const hrs = Number.parseInt(e.target.value, 10);
+                        if (!Number.isNaN(hrs)) {
+                          updateDraft({
+                            durationMinutes: Math.min(720, Math.max(60, hrs * 60)),
+                          });
+                        }
+                      }}
+                      aria-label="Durée en heures"
+                      className="w-10 rounded-lg border border-border bg-surface/60 text-center text-sm font-bold text-foreground focus:border-accent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    />
                     <span className="text-xs text-muted">h</span>
                   </div>
                   <button

@@ -38,8 +38,8 @@ export function MapLibreCanvas({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    // Point MapLibre to static worker in /public so Turbopack never fails worker resolution
-    maplibregl.setWorkerUrl("/maplibre-gl-worker.mjs");
+    // Point MapLibre to classic .js static worker in /public
+    maplibregl.setWorkerUrl("/maplibre-gl-worker.js");
 
     const firstCenter: [number, number] = validPlaces[0]
       ? [validPlaces[0].longitude, validPlaces[0].latitude]

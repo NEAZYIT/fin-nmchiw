@@ -86,7 +86,29 @@ export function BudgetSelector() {
               />
             </div>
 
-            <div className="flex items-baseline justify-center gap-2">
+            <div
+              onWheel={(e) => {
+                e.preventDefault();
+                const delta = e.deltaY < 0 ? 10 : -10;
+                handleMadChange(currentMad + delta);
+              }}
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).tagName === "INPUT") return;
+                const startY = e.clientY;
+                const initial = currentMad;
+                const onMove = (ev: PointerEvent) => {
+                  const steps = Math.round((startY - ev.clientY) / 14);
+                  handleMadChange(initial + steps * 10);
+                };
+                const onUp = () => {
+                  window.removeEventListener("pointermove", onMove);
+                  window.removeEventListener("pointerup", onUp);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+              }}
+              className="flex items-baseline justify-center gap-2.5 select-none cursor-ns-resize"
+            >
               <span className="text-[36px] font-bold tabular-nums tracking-tight text-foreground">
                 <RollingNumber value={currentMad} />
               </span>
