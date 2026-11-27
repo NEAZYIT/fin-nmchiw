@@ -8,7 +8,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         primary:
-          "bg-foreground text-background hover:opacity-90 active:scale-[0.98] shadow-xs",
+          "bg-accent text-white hover:opacity-92 active:scale-[0.98] shadow-xs",
         secondary:
           "bg-surface text-foreground border border-border hover:bg-selected/60 active:scale-[0.98]",
         ghost:

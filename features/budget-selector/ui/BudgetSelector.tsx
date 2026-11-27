@@ -1,7 +1,8 @@
 "use client";
 
-import { Check, Coins, Gem, Minus, Plus, Scale, Users } from "lucide-react";
+import { Check, Coins, Gem, Minus, Pencil, Plus, Scale, Users } from "lucide-react";
 import { motion } from "motion/react";
+import { useState } from "react";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import {
@@ -30,6 +31,8 @@ export function BudgetSelector() {
   );
   const updateDraft = useOutingStore((s) => s.updateDraft);
 
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftInput, setDraftInput] = useState("");
   const dict = dictionaries[locale];
 
   const currentMad = centimesToMad(budgetPerPersonCentimes);
@@ -44,6 +47,19 @@ export function BudgetSelector() {
   const handleMadChange = (mad: number) => {
     const clamped = Math.min(5000, Math.max(MIN_MAD, Math.round(mad)));
     updateDraft({ budgetPerPersonCentimes: madToCentimes(clamped) });
+  };
+
+  const startEditing = () => {
+    setDraftInput(String(currentMad));
+    setIsEditing(true);
+  };
+
+  const commitEditing = () => {
+    const parsed = Number.parseInt(draftInput, 10);
+    if (!Number.isNaN(parsed)) {
+      handleMadChange(parsed);
+    }
+    setIsEditing(false);
   };
 
   return (
@@ -86,7 +102,8 @@ export function BudgetSelector() {
               />
             </div>
 
-            <div className="flex items-center justify-center gap-3 select-none">
+            {/* Single Blue RollingNumber with Hover Edit Cue + Double-Click Direct Edit */}
+            <div className="flex items-center justify-center gap-4 select-none">
               <button
                 type="button"
                 aria-label="Diminuer de 10 DH"
@@ -98,13 +115,15 @@ export function BudgetSelector() {
               </button>
 
               <div
+                onDoubleClick={startEditing}
                 onWheel={(e) => {
+                  if (isEditing) return;
                   e.preventDefault();
                   const delta = e.deltaY < 0 ? 10 : -10;
                   handleMadChange(currentMad + delta);
                 }}
                 onPointerDown={(e) => {
-                  if ((e.target as HTMLElement).tagName === "INPUT") return;
+                  if (isEditing || (e.target as HTMLElement).tagName === "INPUT") return;
                   const target = e.currentTarget;
                   target.setPointerCapture(e.pointerId);
                   const startY = e.clientY;
@@ -123,25 +142,37 @@ export function BudgetSelector() {
                   target.addEventListener("pointermove", onMove);
                   target.addEventListener("pointerup", onUp);
                 }}
-                className="flex items-baseline justify-center gap-2 cursor-ns-resize px-2"
+                title={
+                  locale === "darija"
+                    ? "كليكي جوج مرات باش تكتب الثمن"
+                    : "Double-cliquez pour saisir un montant"
+                }
+                className="group relative flex items-baseline justify-center gap-2 rounded-2xl px-3 py-1 transition-colors hover:bg-selected/50 cursor-ns-resize"
               >
-                <span className="text-[36px] font-bold tabular-nums tracking-tight text-foreground">
-                  <RollingNumber value={currentMad} />
-                </span>
-                <input
-                  type="number"
-                  min={MIN_MAD}
-                  max={5000}
-                  step={10}
-                  value={currentMad}
-                  onChange={(e) => {
-                    const val = Number.parseInt(e.target.value, 10);
-                    if (!Number.isNaN(val)) handleMadChange(val);
-                  }}
-                  aria-label="Montant en DH"
-                  className="w-20 rounded-xl border border-border bg-surface/60 px-2 py-0.5 text-center text-[18px] font-bold tabular-nums text-accent focus:border-accent focus:outline-none"
-                />
-                <span className="text-sm font-medium text-muted">
+                {isEditing ? (
+                  <input
+                    type="number"
+                    min={MIN_MAD}
+                    max={5000}
+                    autoFocus
+                    value={draftInput}
+                    onChange={(e) => setDraftInput(e.target.value)}
+                    onBlur={commitEditing}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitEditing();
+                      if (e.key === "Escape") setIsEditing(false);
+                    }}
+                    aria-label="Montant en DH"
+                    className="w-28 rounded-xl border border-accent bg-background px-2 py-0.5 text-center text-[34px] font-bold tabular-nums text-accent focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                ) : (
+                  <span className="inline-flex items-baseline gap-1.5 text-[42px] font-bold tracking-tight text-accent border-b-2 border-dashed border-transparent transition-colors group-hover:border-accent/45">
+                    <RollingNumber value={currentMad} />
+                    <Pencil className="h-3.5 w-3.5 text-accent/70 opacity-0 transition-opacity group-hover:opacity-100 self-center" />
+                  </span>
+                )}
+
+                <span className="text-sm font-semibold text-muted">
                   DH {dict.budgetStep.perPersonSuffix}
                 </span>
               </div>
