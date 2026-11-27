@@ -26,7 +26,8 @@ import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import { centimesToMad } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface, Button } from "@/shared/ui";
+import { BeamSurface, Button, StreamingText } from "@/shared/ui";
+import { OutingOpenUIRenderer } from "@/shared/ui/openui";
 import { Header } from "@/widgets/header";
 import { MapPanel } from "@/widgets/map-panel";
 
@@ -59,6 +60,7 @@ export function WorkspaceView() {
   const messages = useOutingStore((s) => s.messages);
   const setPlan = useOutingStore((s) => s.setPlan);
   const addMessage = useOutingStore((s) => s.addMessage);
+  const updateMessage = useOutingStore((s) => s.updateMessage);
   const selectedPlaceId = useOutingStore((s) => s.selectedPlaceId);
   const setSelectedPlaceId = useOutingStore((s) => s.setSelectedPlaceId);
   const resetOuting = useOutingStore((s) => s.resetOuting);
@@ -104,6 +106,11 @@ export function WorkspaceView() {
       locale === "darija" ? "كنعدل البرنامج ديالك..." : "Mise à jour du programme..."
     );
 
+    const assistantMsgId = `a-${Date.now() + 1}`;
+    let streamedText = "";
+    let streamedOpenUI = "";
+    let messageAdded = false;
+
     try {
       await streamOutingRun({
         mode: "revise",
@@ -120,15 +127,68 @@ export function WorkspaceView() {
             setRevisionStatus(event.label);
           }
 
+          if (event.type === "openui.delta" && event.payload) {
+            const p = event.payload as { openui?: string };
+            if (p.openui) {
+              streamedOpenUI = p.openui;
+              if (!messageAdded) {
+                messageAdded = true;
+                addMessage({
+                  id: assistantMsgId,
+                  role: "assistant",
+                  content: "",
+                  openui: streamedOpenUI,
+                  isStreaming: true,
+                  createdAt: new Date().toISOString(),
+                });
+              } else {
+                updateMessage(assistantMsgId, { openui: streamedOpenUI });
+              }
+            }
+          }
+
+          if (event.type === "text.delta" && event.payload) {
+            const p = event.payload as { delta?: string };
+            if (p.delta) {
+              streamedText += p.delta;
+              if (!messageAdded) {
+                messageAdded = true;
+                addMessage({
+                  id: assistantMsgId,
+                  role: "assistant",
+                  content: streamedText,
+                  openui: streamedOpenUI || undefined,
+                  isStreaming: true,
+                  createdAt: new Date().toISOString(),
+                });
+              } else {
+                updateMessage(assistantMsgId, {
+                  content: streamedText,
+                  isStreaming: true,
+                });
+              }
+            }
+          }
+
           if (event.type === "plan.committed" && event.payload) {
             const committed = event.payload as PlanCommittedPayload;
             setPlan(committed.plan);
-            addMessage({
-              id: `a-${Date.now() + 1}`,
-              role: "assistant",
-              content: committed.summary,
-              createdAt: new Date().toISOString(),
-            });
+            if (!messageAdded) {
+              messageAdded = true;
+              addMessage({
+                id: assistantMsgId,
+                role: "assistant",
+                content: committed.summary,
+                openui: streamedOpenUI || undefined,
+                isStreaming: false,
+                createdAt: new Date().toISOString(),
+              });
+            } else {
+              updateMessage(assistantMsgId, {
+                content: streamedText || committed.summary,
+                isStreaming: false,
+              });
+            }
           }
 
           if (event.type === "run.failed") {
@@ -158,6 +218,9 @@ export function WorkspaceView() {
         });
       }
     } finally {
+      if (messageAdded) {
+        updateMessage(assistantMsgId, { isStreaming: false });
+      }
       setIsRevising(false);
       setRevisionStatus(null);
     }
@@ -419,20 +482,38 @@ export function WorkspaceView() {
               </BeamSurface>
             )}
 
-            {/* Chat follow-up messages + inline revision activity */}
+            {/* Chat follow-up messages + OpenUI Renderer + inline revision activity */}
             {(messages.length > 0 || isRevising) && (
-              <div className="space-y-2.5 pt-2">
+              <div className="space-y-3 pt-2">
                 {messages.map((msg) => (
                   <div
                     key={msg.id}
                     className={cn(
-                      "rounded-2xl px-4 py-2.5 text-[14px] leading-relaxed",
+                      "rounded-2xl px-4 py-3 text-[14px] leading-relaxed",
                       msg.role === "user"
                         ? "ml-auto max-w-[85%] bg-foreground text-background"
-                        : "mr-auto max-w-[85%] bg-surface text-foreground"
+                        : "mr-auto w-full max-w-[95%] bg-surface/85 border border-border/80 text-foreground space-y-3"
                     )}
                   >
-                    {msg.content}
+                    {msg.role === "assistant" ? (
+                      <>
+                        {msg.content && (
+                          <StreamingText
+                            text={msg.content}
+                            isStreaming={Boolean(msg.isStreaming)}
+                          />
+                        )}
+                        {msg.openui && (
+                          <OutingOpenUIRenderer
+                            response={msg.openui}
+                            isStreaming={Boolean(msg.isStreaming)}
+                            onActionPrompt={handleRevisionSubmit}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      msg.content
+                    )}
                   </div>
                 ))}
                 {isRevising && (

@@ -6,4 +6,5 @@ export { Input, type InputProps } from "./input";
 export { LocaleSwitcher } from "./locale-switcher";
 export { MotionProvider } from "./motion-provider";
 export { RollingNumber } from "./rolling-number";
+export { StreamingText } from "./streaming-text";
 export { ThemeToggle } from "./theme-toggle";

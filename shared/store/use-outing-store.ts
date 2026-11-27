@@ -22,6 +22,8 @@ export interface ChatMessageItem {
   id: string;
   role: "user" | "assistant";
   content: string;
+  openui?: string;
+  isStreaming?: boolean;
   createdAt: string;
 }
 
@@ -43,6 +45,7 @@ interface OutingState {
   updateDraft: (patch: Partial<OutingDraft>) => void;
   setPlan: (plan: Plan | null) => void;
   addMessage: (msg: ChatMessageItem) => void;
+  updateMessage: (id: string, patch: Partial<ChatMessageItem>) => void;
   setSelectedPlaceId: (placeId: string | null) => void;
   resetOuting: () => void;
 }
@@ -85,6 +88,12 @@ export const useOutingStore = create<OutingState>()(
       setPlan: (plan) => set({ plan }),
       addMessage: (msg) =>
         set((state) => ({ messages: [...state.messages, msg] })),
+      updateMessage: (id, patch) =>
+        set((state) => ({
+          messages: state.messages.map((m) =>
+            m.id === id ? { ...m, ...patch } : m
+          ),
+        })),
       setSelectedPlaceId: (selectedPlaceId) => set({ selectedPlaceId }),
       resetOuting: () =>
         set({

@@ -9,6 +9,8 @@ export type ActivityEventType =
   | "tool.completed"
   | "tool.failed"
   | "search.sources"
+  | "text.delta"
+  | "openui.delta"
   | "plan.committed"
   | "run.completed"
   | "run.failed";

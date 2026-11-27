@@ -73,6 +73,8 @@ export function PreparingView() {
     setSearchSteps([]);
     setResults([]);
 
+    let capturedOpenUI: string | undefined;
+
     try {
       await streamOutingRun({
         mode: "generate",
@@ -80,6 +82,11 @@ export function PreparingView() {
         locale,
         signal: controller.signal,
         onEvent: (event) => {
+          if (event.type === "openui.delta" && event.payload) {
+            const p = event.payload as { openui?: string };
+            if (p.openui) capturedOpenUI = p.openui;
+          }
+
           if (event.type === "task.started" && event.taskId) {
             const idx = tasks.findIndex((t) => t.id === event.taskId);
             if (idx !== -1) setActiveTaskIndex(idx);
@@ -126,6 +133,8 @@ export function PreparingView() {
               id: `a-init-${Date.now()}`,
               role: "assistant",
               content: committed.summary,
+              openui: capturedOpenUI,
+              isStreaming: false,
               createdAt: new Date().toISOString(),
             });
             setActiveTaskIndex(tasks.length);

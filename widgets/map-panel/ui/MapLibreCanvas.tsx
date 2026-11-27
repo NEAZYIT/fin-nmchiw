@@ -116,7 +116,7 @@ export function MapLibreCanvas({
   >(new Map());
 
   const locale = useOutingStore((s) => s.locale);
-  const [mapMode, setMapMode] = useState<"street" | "satellite">("street");
+  const [mapMode, setMapMode] = useState<"street" | "satellite">("satellite");
   const [snappedGeometry, setSnappedGeometry] = useState<GeoJSON.Geometry | null>(
     null
   );
@@ -183,7 +183,7 @@ export function MapLibreCanvas({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: STREET_STYLE_URL,
+      style: SATELLITE_STYLE,
       center: firstCenter,
       zoom: 13.5,
       attributionControl: false,

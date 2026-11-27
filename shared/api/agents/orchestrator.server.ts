@@ -1,5 +1,5 @@
 import "server-only";
-import { generateText, Output, stepCountIs, tool } from "ai";
+import { generateText, Output, stepCountIs, streamText, tool } from "ai";
 import { z } from "zod";
 import {
   PlanSchema,
@@ -504,17 +504,103 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
     generatedAt: nowIso,
   });
 
+  // Build validated OpenUI Lang program from canonical Plan
+  const openUILines = [
+    `root = OutingSummary(${JSON.stringify(
+      isDarija ? `ملخص الخرجة في ${cityName}` : `Aperçu à ${cityName}`
+    )}, [budget, ${places.map((_, idx) => `p${idx}`).join(", ")}${
+      sourcesList.length > 0 ? ", sources" : ""
+    }, actions])`,
+    `budget = BudgetSummary(${Math.round(maxPerPersonCentimes / 100)}, ${Math.round(
+      (plan.budget.maxGroupCentimes ?? 0) / 100
+    )}, ${preferences.people}, ${JSON.stringify(
+      plan.budget.status === "within_estimate"
+        ? isDarija
+          ? "في الميزانية"
+          : "Dans le budget"
+        : isDarija
+          ? "فوق الميزانية"
+          : "Au-dessus du budget"
+    )})`,
+    ...places.map((p, idx) => {
+      const costStr =
+        p.cost.maxCentimes === 0
+          ? isDarija
+            ? "فابور"
+            : "Gratuit"
+          : `${Math.round((p.cost.maxCentimes ?? 0) / 100)} DH`;
+      return `p${idx} = PlaceCard(${JSON.stringify(p.name)}, ${JSON.stringify(
+        p.category
+      )}, ${JSON.stringify(p.address ?? cityName)}, ${JSON.stringify(costStr)}, ${JSON.stringify(
+        p.reason
+      )})`;
+    }),
+    ...(sourcesList.length > 0
+      ? [
+          `sources = SourceGroup(${JSON.stringify(
+            sourcesList.slice(0, 4).map((s) => ({
+              title: s.title,
+              domain: s.domain,
+              url: s.url,
+            }))
+          )})`,
+        ]
+      : []),
+    `actions = ActionChips(${JSON.stringify(
+      isDarija
+        ? [
+            { label: "أرخص شوية", prompt: "أرخص شوية (100 درهم)" },
+            { label: "زيد نشاط", prompt: "زيد نشاط آخر" },
+          ]
+        : [
+            { label: "Moins cher", prompt: "Moins cher (100 DH)" },
+            { label: "Ajouter une activité", prompt: "Ajouter une activité" },
+          ]
+    )})`,
+  ];
+
+  emit({
+    type: "openui.delta",
+    payload: { openui: openUILines.join("\n") },
+  });
+
+  // Stream real Gemini text deltas for the user-facing response
+  let streamedSummary = "";
+  try {
+    const textStream = streamText({
+      model: getGeminiModel(env.GEMINI_MODEL),
+      maxRetries: 0,
+      abortSignal: signal,
+      system: isDarija
+        ? "Write 2 concise, warm sentences in Moroccan Darija summarizing the validated itinerary. Mention only the provided places."
+        : "Write 2 concise, natural sentences in French summarizing the validated itinerary. Mention only the provided places.",
+      prompt: `City: ${cityName}. Places: ${places.map((p) => p.name).join(", ")}. Total max per person: ${Math.round(maxPerPersonCentimes / 100)} MAD. Base summary: ${candidate.summary}`,
+    });
+
+    for await (const delta of textStream.textStream) {
+      streamedSummary += delta;
+      emit({
+        type: "text.delta",
+        payload: { delta },
+      });
+    }
+  } catch {
+    // Fall back to candidate.summary if secondary stream fails
+  }
+
+  const finalSummary = streamedSummary.trim() || candidate.summary;
+
   emit({
     type: "plan.committed",
     payload: {
       plan,
-      summary: candidate.summary,
+      summary: finalSummary,
       sources: sourcesList,
     },
   });
 
   emit({
     type: "run.completed",
-    label: candidate.summary,
+    label: finalSummary,
   });
 }
