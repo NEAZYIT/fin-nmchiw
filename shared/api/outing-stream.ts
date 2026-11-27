@@ -1,4 +1,4 @@
-import type { ActivityEvent, Plan, Preferences } from "@/entities/outing";
+import type { ActivityEvent, OutingConversation, Plan, Preferences } from "@/entities/outing";
 import type { Locale } from "@/shared/i18n";
 
 export async function streamOutingRun(params: {
@@ -6,6 +6,7 @@ export async function streamOutingRun(params: {
   preferences: Preferences;
   currentPlan?: Plan | null;
   instruction?: string;
+  conversation?: OutingConversation;
   replacePlaceId?: string;
   locale: Locale;
   signal: AbortSignal;
@@ -19,6 +20,7 @@ export async function streamOutingRun(params: {
       preferences: params.preferences,
       currentPlan: params.currentPlan ?? null,
       instruction: params.instruction,
+      conversation: params.conversation,
       replacePlaceId: params.replacePlaceId,
       locale: params.locale,
     }),

@@ -18,3 +18,10 @@ export {
   type Source,
   type Stop,
 } from "./model/schemas";
+
+export {
+  MAX_OUTING_HISTORY,
+  MAX_OUTING_MESSAGE_LENGTH,
+  OutingConversationSchema,
+  type OutingConversation,
+} from "./model/conversation";

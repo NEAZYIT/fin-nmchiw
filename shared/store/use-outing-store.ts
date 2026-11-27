@@ -37,6 +37,7 @@ interface OutingState {
   draft: OutingDraft;
   plan: Plan | null;
   messages: ChatMessageItem[];
+  conversationNotes: string[];
   selectedPlaceId: string | null;
   setHasHydrated: (hydrated: boolean) => void;
   setLocale: (locale: Locale) => void;
@@ -45,6 +46,7 @@ interface OutingState {
   setCity: (city: Preferences["city"] | null) => void;
   updateDraft: (patch: Partial<OutingDraft>) => void;
   setPlan: (plan: Plan | null) => void;
+  setConversationNotes: (notes: string[]) => void;
   addMessage: (msg: ChatMessageItem) => void;
   updateMessage: (id: string, patch: Partial<ChatMessageItem>) => void;
   setSelectedPlaceId: (placeId: string | null) => void;
@@ -73,6 +75,7 @@ export const useOutingStore = create<OutingState>()(
       draft: DEFAULT_DRAFT,
       plan: null,
       messages: [],
+      conversationNotes: [],
       selectedPlaceId: null,
       setHasHydrated: (hydrated) => set({ _hasHydrated: hydrated }),
       setLocale: (locale) => set({ locale }),
@@ -86,7 +89,10 @@ export const useOutingStore = create<OutingState>()(
         set((state) => ({
           draft: { ...state.draft, ...patch },
         })),
-      setPlan: (plan) => set({ plan }),
+      setPlan: (plan) => set((state) => state.plan?.id === plan?.id
+        ? { plan }
+        : { plan, messages: [], conversationNotes: [], selectedPlaceId: null }),
+      setConversationNotes: (conversationNotes) => set({ conversationNotes }),
       addMessage: (msg) =>
         set((state) => ({ messages: [...state.messages, msg] })),
       updateMessage: (id, patch) =>
@@ -102,6 +108,7 @@ export const useOutingStore = create<OutingState>()(
           draft: DEFAULT_DRAFT,
           plan: null,
           messages: [],
+          conversationNotes: [],
           selectedPlaceId: null,
         }),
     }),
@@ -116,6 +123,7 @@ export const useOutingStore = create<OutingState>()(
         draft: state.draft,
         plan: state.plan,
         messages: state.messages.slice(-30),
+        conversationNotes: state.conversationNotes,
       }),
       onRehydrateStorage: () => (state) => {
         state?.setHasHydrated(true);

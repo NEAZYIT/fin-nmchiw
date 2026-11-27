@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  MAX_OUTING_MESSAGE_LENGTH,
+  OutingConversationSchema,
   PlanSchema,
   PreferencesSchema,
   type ActivityEvent,
@@ -11,7 +13,8 @@ const RequestSchema = z.object({
   mode: z.enum(["generate", "revise"]).default("generate"),
   preferences: PreferencesSchema,
   currentPlan: PlanSchema.nullable().optional(),
-  instruction: z.string().max(600).optional(),
+  instruction: z.string().max(MAX_OUTING_MESSAGE_LENGTH).optional(),
+  conversation: OutingConversationSchema.optional(),
   replacePlaceId: z.string().max(100).optional(),
   locale: z.enum(["fr", "darija"]).default("fr"),
 });
@@ -69,6 +72,7 @@ export async function POST(req: Request) {
           preferences: parsed.data.preferences,
           currentPlan: parsed.data.currentPlan,
           instruction: parsed.data.instruction,
+          conversation: parsed.data.conversation,
           replacePlaceId: parsed.data.replacePlaceId,
           locale: parsed.data.locale,
           signal: timeoutController.signal,

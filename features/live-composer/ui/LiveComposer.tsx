@@ -1,5 +1,6 @@
 "use client";
 
+import { MAX_OUTING_MESSAGE_LENGTH } from "@/entities/outing";
 import { ArrowUp, Calendar, Coins, Compass, Plus, Waves } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -159,6 +160,7 @@ export function LiveComposer({ locale, isUpdating, onSubmit }: LiveComposerProps
             <textarea
               ref={textareaRef}
               rows={1}
+              maxLength={MAX_OUTING_MESSAGE_LENGTH}
               value={value}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}

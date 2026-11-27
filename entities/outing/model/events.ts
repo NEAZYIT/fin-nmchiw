@@ -12,6 +12,7 @@ export type ActivityEventType =
   | "text.delta"
   | "openui.delta"
   | "plan.committed"
+  | "conversation.updated"
   | "run.completed"
   | "run.failed";
 

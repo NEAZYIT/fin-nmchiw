@@ -18,7 +18,10 @@ import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { BoardTaskList } from "@/features/ai-activity";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import type { ActivityEvent, Place, PlanCommittedPayload } from "@/entities/outing";
+import {
+  MAX_OUTING_HISTORY, MAX_OUTING_MESSAGE_LENGTH,
+  type ActivityEvent, type Place, type PlanCommittedPayload,
+} from "@/entities/outing";
 import { LiveComposer } from "@/features/live-composer";
 import { PlaceDetailSheet } from "@/features/place-detail";
 import { streamOutingRun } from "@/shared/api/outing-stream";
@@ -157,10 +160,19 @@ export function WorkspaceView() {
     const events: ActivityEvent[] = [];
     let content = "";
     let committed = false;
+    let completed = false;
     let failed = false;
     const failure = locale === "darija" ? "ما قدرناش نبدلو الخرجة دابا. البرنامج السابق باقي محفوظ."
       : "La modification est momentanément indisponible. Votre plan précédent est conservé.";
 
+    const { messages: previousMessages, conversationNotes } = useOutingStore.getState();
+    const conversation = {
+      history: previousMessages
+        .filter((message) => !message.isStreaming && message.content.trim())
+        .slice(-MAX_OUTING_HISTORY)
+        .map(({ role, content }) => ({ role, content: content.trim().slice(0, MAX_OUTING_MESSAGE_LENGTH) })),
+      notes: conversationNotes,
+    };
     followsLatest.current = true;
     setShowLatest(false);
     setIsRevising(true);
@@ -175,7 +187,7 @@ export function WorkspaceView() {
     try {
       await streamOutingRun({
         mode: "revise", preferences: plan.preferences, currentPlan: plan,
-        instruction: text, replacePlaceId, locale, signal: controller.signal,
+        instruction: text, conversation, replacePlaceId, locale, signal: controller.signal,
         onEvent: (event) => {
           if (controller.signal.aborted) return;
           if (event.type === "openui.delta") {
@@ -188,14 +200,21 @@ export function WorkspaceView() {
             committed = true;
             setPlan(result.plan);
             updateMessage(id, { content: result.summary });
+          } else if (event.type === "conversation.updated") {
+            const { notes } = event.payload as { notes: string[] };
+            useOutingStore.getState().setConversationNotes(notes);
           } else {
+            if (event.type === "run.completed") {
+              completed = true;
+              if (!committed && event.label) updateMessage(id, { content: event.label });
+            }
             events.push(event);
             updateMessage(id, { activity: [...events] });
             if (event.type === "run.failed") fail(event.label ?? failure);
           }
         },
       });
-      if (!controller.signal.aborted && !committed && !failed) fail(failure);
+      if (!controller.signal.aborted && !completed && !committed && !failed) fail(failure);
     } catch {
       if (!controller.signal.aborted) fail(failure);
     } finally {
