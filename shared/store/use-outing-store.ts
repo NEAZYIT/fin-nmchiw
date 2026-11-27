@@ -39,7 +39,7 @@ interface OutingState {
   setLocale: (locale: Locale) => void;
   setTheme: (theme: ThemeMode) => void;
   setOnboardingStep: (step: number) => void;
-  setCity: (city: Preferences["city"]) => void;
+  setCity: (city: Preferences["city"] | null) => void;
   updateDraft: (patch: Partial<OutingDraft>) => void;
   setPlan: (plan: Plan | null) => void;
   setSelectedPlaceId: (placeId: string | null) => void;

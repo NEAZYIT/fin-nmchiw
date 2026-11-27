@@ -1,7 +1,7 @@
 "use client";
 
 import { Search } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { MOROCCAN_CITIES, type MoroccanCity } from "@/shared/config/cities";
 import { dictionaries } from "@/shared/i18n";
@@ -13,7 +13,6 @@ export function CitySelector() {
   const locale = useOutingStore((s) => s.locale);
   const selectedCity = useOutingStore((s) => s.draft.city);
   const setCity = useOutingStore((s) => s.setCity);
-  const prefersReducedMotion = useReducedMotion();
   const [query, setQuery] = useState("");
 
   const dict = dictionaries[locale];
@@ -38,6 +37,10 @@ export function CitySelector() {
   }, [normalizedQuery, selectedCity]);
 
   const handleSelect = (city: MoroccanCity) => {
+    if (selectedCity?.id === city.id) {
+      setCity(null);
+      return;
+    }
     setCity({
       id: city.id,
       name: city.name,
@@ -48,28 +51,24 @@ export function CitySelector() {
   return (
     <div className="space-y-6">
       <motion.div
-        initial={
-          prefersReducedMotion ? false : { opacity: 0, filter: "blur(10px)", y: 10 }
-        }
-        animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
-        transition={{ duration: 0.38, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+        initial={{ opacity: 0, filter: "blur(10px)", x: 18 }}
+        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
+        transition={{ duration: 0.36, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
         className="space-y-2.5"
       >
-        <h1 className="text-[36px] leading-[1.06] font-bold tracking-tight text-foreground sm:text-[48px] lg:text-[56px]">
+        <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.025em] text-foreground sm:text-[48px] lg:text-[54px]">
           {dict.cityStep.titlePrefix}{" "}
           <span className="text-accent">{dict.cityStep.titleHighlight}</span>
         </h1>
-        <p className="text-[17px] text-muted sm:text-[19px]">
+        <p className="text-[16px] leading-relaxed text-muted sm:text-[18px]">
           {dict.cityStep.subtitle}
         </p>
       </motion.div>
 
       <motion.div
-        initial={
-          prefersReducedMotion ? false : { opacity: 0, filter: "blur(8px)", y: 10 }
-        }
-        animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
-        transition={{ duration: 0.38, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+        initial={{ opacity: 0, filter: "blur(8px)", x: 16 }}
+        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
+        transition={{ duration: 0.34, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
       >
         <BeamSurface rounded="full">
           <div className="relative">
@@ -95,15 +94,11 @@ export function CitySelector() {
           {visibleCities.map((city, idx) => (
             <motion.div
               key={city.id}
-              initial={
-                prefersReducedMotion
-                  ? false
-                  : { opacity: 0, filter: "blur(8px)", y: 10 }
-              }
-              animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
+              initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
+              animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
               transition={{
-                duration: 0.34,
-                delay: 0.2 + idx * 0.045,
+                duration: 0.3,
+                delay: 0.18 + idx * 0.04,
                 ease: [0.22, 1, 0.36, 1],
               }}
             >

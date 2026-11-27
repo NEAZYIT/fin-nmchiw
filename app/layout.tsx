@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist_Mono, Schibsted_Grotesk } from "next/font/google";
+import { MotionProvider } from "@/shared/ui";
 import "./globals.css";
 
 const schibstedGrotesk = Schibsted_Grotesk({
@@ -68,7 +69,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body
         className={`${schibstedGrotesk.className} min-h-full flex flex-col bg-background text-foreground`}
       >
-        {children}
+        <MotionProvider>{children}</MotionProvider>
       </body>
     </html>
   );

@@ -2,11 +2,12 @@
 
 import Image from "next/image";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
+import { useState } from "react";
 import { dictionaries } from "@/shared/i18n";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface, Button } from "@/shared/ui";
+import { BeamSurface, BlurSweep, Button } from "@/shared/ui";
 import { Header } from "@/widgets/header";
 
 interface OnboardingShellProps {
@@ -31,21 +32,30 @@ export function OnboardingShell({
   children,
 }: OnboardingShellProps) {
   const locale = useOutingStore((s) => s.locale);
-  const prefersReducedMotion = useReducedMotion();
+  const [sweeping, setSweeping] = useState(false);
   const dict = dictionaries[locale];
   const isRtl = dict.dir === "rtl";
 
   const BackArrow = isRtl ? ArrowRight : ArrowLeft;
   const NextArrow = isRtl ? ArrowLeft : ArrowRight;
 
+  const triggerStepAction = (action: () => void) => {
+    setSweeping(true);
+    window.setTimeout(() => {
+      action();
+      setSweeping(false);
+    }, 150);
+  };
+
   return (
     <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
+      <BlurSweep active={sweeping} />
       <Header />
 
-      <main className="mx-auto flex w-full max-w-[1400px] flex-1 flex-col px-4 pt-4 pb-28 sm:px-8 sm:py-8 lg:px-12">
-        <div className="grid flex-1 grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-12">
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 pt-4 pb-28 sm:px-8 sm:py-8 lg:px-12">
+        <div className="grid flex-1 grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
           {/* Left Form Column */}
-          <div className="lg:col-span-6 flex flex-col justify-center">
+          <div className="lg:col-span-5 flex flex-col justify-center">
             <div className="mb-7 flex items-center gap-4">
               <span className="text-sm font-semibold tabular-nums text-accent">
                 {step} / {totalSteps}
@@ -74,18 +84,10 @@ export function OnboardingShell({
             <AnimatePresence mode="wait">
               <motion.div
                 key={step}
-                initial={
-                  prefersReducedMotion
-                    ? false
-                    : { opacity: 0, filter: "blur(8px)", y: 10 }
-                }
-                animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
-                exit={
-                  prefersReducedMotion
-                    ? undefined
-                    : { opacity: 0, filter: "blur(6px)", y: -8 }
-                }
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                initial={{ opacity: 0, filter: "blur(10px)", x: 24 }}
+                animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
+                exit={{ opacity: 0, filter: "blur(8px)", x: -20 }}
+                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
               >
                 {children}
               </motion.div>
@@ -96,7 +98,7 @@ export function OnboardingShell({
               <Button
                 type="button"
                 variant="ghost"
-                onClick={onBack}
+                onClick={() => triggerStepAction(onBack)}
                 className="px-4 text-[15px] font-medium"
               >
                 <BackArrow className="h-4 w-4" />
@@ -111,7 +113,7 @@ export function OnboardingShell({
                   type="button"
                   size="lg"
                   disabled={!canContinue}
-                  onClick={onContinue}
+                  onClick={() => triggerStepAction(onContinue)}
                   className="h-13 px-10 text-[16px] font-semibold"
                 >
                   <span>{dict.common.next}</span>
@@ -121,24 +123,16 @@ export function OnboardingShell({
             </div>
           </div>
 
-          {/* Right Editorial Illustration Column */}
-          <div className="lg:col-span-6 flex items-center justify-center">
+          {/* Right Editorial Illustration Column (Large with soft shadow & bottom blur fade) */}
+          <div className="lg:col-span-7 flex items-center justify-center">
             <AnimatePresence mode="wait">
               <motion.div
                 key={illustrationSrc}
-                initial={
-                  prefersReducedMotion
-                    ? false
-                    : { opacity: 0, filter: "blur(10px)", scale: 0.97 }
-                }
-                animate={{ opacity: 1, filter: "blur(0px)", scale: 1 }}
-                exit={
-                  prefersReducedMotion
-                    ? undefined
-                    : { opacity: 0, filter: "blur(8px)", scale: 0.98 }
-                }
-                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-                className="relative w-full max-w-[420px] sm:max-w-[580px] lg:max-w-[700px] select-none"
+                initial={{ opacity: 0, filter: "blur(12px)", x: 28, scale: 0.98 }}
+                animate={{ opacity: 1, filter: "blur(0px)", x: 0, scale: 1 }}
+                exit={{ opacity: 0, filter: "blur(10px)", x: -24, scale: 0.98 }}
+                transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                className="relative w-full max-w-[440px] sm:max-w-[620px] lg:max-w-[780px] select-none"
               >
                 <div
                   aria-hidden="true"
@@ -148,14 +142,14 @@ export function OnboardingShell({
                   <Image
                     src={illustrationSrc}
                     alt={illustrationAlt}
-                    width={1280}
-                    height={980}
+                    width={1560}
+                    height={1180}
                     priority
-                    className="relative z-10 h-auto w-full object-contain drop-shadow-[0_2px_14px_rgba(0,0,0,0.04)] dark:drop-shadow-[0_8px_28px_rgba(255,255,255,0.06)]"
+                    className="relative z-10 h-auto w-full object-contain drop-shadow-[0_22px_48px_rgba(0,0,0,0.09)] dark:drop-shadow-[0_14px_40px_rgba(255,255,255,0.07)]"
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-14 bg-gradient-to-t from-background via-background/60 to-transparent backdrop-blur-[2px]"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-16 bg-gradient-to-t from-background via-background/65 to-transparent backdrop-blur-[3px]"
                   />
                 </div>
               </motion.div>
@@ -170,7 +164,7 @@ export function OnboardingShell({
           <Button
             type="button"
             variant="ghost"
-            onClick={onBack}
+            onClick={() => triggerStepAction(onBack)}
             className="px-3 text-[15px] font-medium"
           >
             <BackArrow className="h-4 w-4" />
@@ -181,7 +175,7 @@ export function OnboardingShell({
             type="button"
             size="lg"
             disabled={!canContinue}
-            onClick={onContinue}
+            onClick={() => triggerStepAction(onContinue)}
             className="h-12 flex-1 text-[16px] font-semibold"
           >
             <span>{dict.common.next}</span>
