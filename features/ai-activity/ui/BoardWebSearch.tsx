@@ -12,9 +12,13 @@ function SourceFavicon({ domain }: { domain: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) return <Globe aria-hidden="true" className="size-4 shrink-0" />;
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
-      alt="" width={16} height={16} loading="lazy" onError={() => setFailed(true)} className="size-4 shrink-0 rounded" />
+    <span className="relative grid size-4 shrink-0 place-items-center">
+      <Globe aria-hidden="true" className="size-3.5" />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/api/source-icon?domain=${encodeURIComponent(domain)}`}
+        alt="" width={16} height={16} loading="lazy" onError={() => setFailed(true)}
+        className="absolute inset-0 size-4 rounded" />
+    </span>
   );
 }
 

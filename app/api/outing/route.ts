@@ -77,18 +77,19 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!req.signal.aborted) {
           const status = (error as { statusCode?: unknown } | null)?.statusCode;
-          console.warn("[outing] run failed", {
-            runId,
-            category: timeoutController.signal.aborted ? "timeout" : error instanceof Error ? error.name : "unknown",
-            upstreamStatus: typeof status === "number" ? status : undefined,
+          const timedOut = timeoutController.signal.aborted;
+          const category = timedOut ? "timeout" : status === 429 ? "quota" : "provider";
+          console.warn(`[outing] ${runId} failed: ${category} ${error instanceof Error ? error.name : ""} ${typeof status === "number" ? status : ""}`);
+          const darija = parsed.data.locale === "darija";
+          emit({
+            type: "run.failed",
+            label: timedOut
+              ? (darija ? "التخطيط خدا وقت طويل. عاود جرّب." : "La préparation a pris trop de temps. Réessayez.")
+              : status === 429
+                ? (darija ? "الخدمة مشغولة دابا. عاود جرّب من بعد." : "Le service est très sollicité. Réessayez dans un instant.")
+                : (darija ? "ما قدرناش نوجدو الخرجة دابا. عاود جرّب من بعد." : "Le service de planification est momentanément indisponible. Réessayez dans un instant."),
           });
         }
-        if (!req.signal.aborted) emit({
-          type: "run.failed",
-          label: parsed.data.locale === "darija"
-            ? "ما قدرناش نوجدو الخرجة دابا. عاود جرّب من بعد."
-            : "Le service de planification est momentanément indisponible. Réessayez dans un instant.",
-        });
       } finally {
         clearTimeout(timeoutId);
         req.signal.removeEventListener("abort", onAbort);

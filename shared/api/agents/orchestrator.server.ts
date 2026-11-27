@@ -71,6 +71,7 @@ interface RunOptions {
   runId: string;
   mode: "generate" | "revise";
   repairHint?: string;
+  repairSources?: Source[];
   preferences: Preferences;
   currentPlan?: Plan | null;
   instruction?: string;
@@ -123,31 +124,31 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
     ? `Replace only ${replacePlace.name}. Keep these other stops: ${currentPlan?.places.filter((place) => place.id !== replacePlace.id).map((place) => place.name).join(", ")}.`
     : "";
   const isDarija = locale === "darija";
-  const collectedSources = new Map<string, Source>();
-  let sourceCounter = 0;
+  const collectedSources = new Map((options.repairSources ?? []).map((source) => [source.url, source]));
+  let sourceCounter = collectedSources.size;
   let searchCallCount = 0;
   let fetchCallCount = 0;
 
-  emit({
+  if (!options.repairHint) emit({
     type: "run.started",
     label: isDarija ? `بدا التخطيط في ${cityName}` : `Démarrage pour ${cityName}`,
   });
 
   // Task 1: Analyze preferences
-  emit({
+  if (!options.repairHint) emit({
     type: "task.started",
     taskId: "analyze",
     agent: "Orchestrator",
     label: isDarija ? "تحليل الاختيارات" : "Analyse des préférences",
   });
-  emit({
+  if (!options.repairHint) emit({
     type: "task.completed",
     taskId: "analyze",
     agent: "Orchestrator",
   });
 
   // Task 2: Discovery Agent (Gemini + TinyFish Search & Fetch)
-  emit({
+  if (!options.repairSources?.length) emit({
     type: "task.started",
     taskId: "search",
     agent: "Discovery",
@@ -317,10 +318,11 @@ Search if needed, then return the updated itinerary preserving ${cityName} and $
         abortSignal: signal,
         system: systemPrompt,
         prompt: `${userPrompt}
+${options.repairSources?.map(({ title, url }) => `${title}: ${url}`).join("\n") ?? ""}
 The budget is an all-in per-person cap including inter-stop transport. Prefer two or more nearby walkable stops in the same neighborhood, especially with a low budget. Keep travel time within the outing duration. When swapping a place, preserve the other stops where possible and choose a nearby replacement; never return the place the user asked to replace. If paid transport is unavoidable, include a realistic per-person upper estimate grounded in search, or null if unknown. ${replacementPrompt} ${options.repairHint ?? ""}`,
         tools: discoveryTools,
         providerOptions: thinkingOptions(modelId),
-        prepareStep: ({ stepNumber }) => stepNumber >= Math.min(3, env.MAX_AGENT_STEPS - 1)
+        prepareStep: ({ stepNumber }) => options.repairSources?.length || stepNumber >= Math.min(3, env.MAX_AGENT_STEPS - 1)
           ? { activeTools: [], toolChoice: "none" }
           : {},
         output: Output.object({ schema: CandidateItinerarySchema }),
@@ -339,7 +341,7 @@ The budget is an all-in per-person cap including inter-stop transport. Prefer tw
   const candidate = aiResult.output;
   if (replacePlace && candidate?.stops.some((stop) => normalizeCityName(stop.name) === normalizeCityName(replacePlace.name))) {
     if (options.repairHint) throw new Error("Requested place was not replaced");
-    return runOutingOrchestrator({ ...options, repairHint: `Remove ${replacePlace.name} entirely and suggest a different place.` });
+    return runOutingOrchestrator({ ...options, repairSources: [...collectedSources.values()], repairHint: `Remove ${replacePlace.name} entirely and suggest a different place.` });
   }
   if (!candidate || candidate.stops.length === 0) {
     throw new Error("AI did not return a valid structured itinerary");
@@ -553,12 +555,13 @@ The budget is an all-in per-person cap including inter-stop transport. Prefer tw
   const minPerPersonCentimes = stopsMin;
   const exceedsBudget = maxPerPersonCentimes > preferences.budgetPerPersonCentimes;
   const travelHigh = !walks;
-  if (!options.repairHint && !signal.aborted && (exceedsBudget || impossibleSchedule || (travelHigh && route.status === "verified"))) {
+  if (!options.repairHint && !signal.aborted && (exceedsBudget || impossibleSchedule || (travelHigh && route.status === "verified" && transportMad === null))) {
     emit({ type: "task.started", taskId: "repair", agent: "Planner",
       label: isDarija ? "كنقلبو على بلايص أقرب وأرخص" : "Recherche d’un parcours plus proche et moins cher" });
     imageAbortController.abort();
     return runOutingOrchestrator({
       ...options,
+      repairSources: sourcesList,
       repairHint: `Revise your earlier proposal. Avoid this combination: ${places.map((p) => p.name).join(", ")}. It cost up to ${maxPerPersonCentimes / 100} MAD/person or required too much travel. Find a different, cheaper combination near one landmark, prioritize walking and free activities, and include transfer time in the schedule.`,
     });
   }
