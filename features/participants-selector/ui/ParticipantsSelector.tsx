@@ -99,7 +99,7 @@ export function ParticipantsSelector() {
         })}
       </div>
 
-      {/* Apple-style Floating Number Switcher (Hidden for solo & couple) */}
+      {/* Unified Apple-style Floating Number Stepper (Hidden for solo & couple) */}
       <AnimatePresence initial={false}>
         {showStepper && (
           <motion.div
@@ -115,51 +115,33 @@ export function ParticipantsSelector() {
                 {dict.participantsStep.peopleCountLabel}
               </span>
 
-              <div className="flex items-center gap-4">
-                {/* Floating big Apple-style rolling number */}
-                <div className="flex h-12 min-w-[3.2rem] items-center justify-center rounded-2xl bg-selected/80 px-3 text-[26px] font-bold text-accent shadow-xs">
-                  <RollingNumber value={people} />
-                </div>
+              <BeamSurface rounded="full" className="w-auto">
+                <div className="flex items-center gap-2 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease participants"
+                    disabled={people <= 2}
+                    onClick={() => updateDraft({ people: Math.max(2, people - 1) })}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <Minus className="h-4.5 w-4.5" />
+                  </button>
 
-                <BeamSurface rounded="full" className="w-auto">
-                  <div className="flex items-center gap-1.5 px-2 py-1">
-                    <button
-                      type="button"
-                      aria-label="Decrease participants"
-                      disabled={people <= 2}
-                      onClick={() => updateDraft({ people: Math.max(2, people - 1) })}
-                      className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <Minus className="h-4 w-4" />
-                    </button>
-
-                    <input
-                      type="number"
-                      min={2}
-                      max={99}
-                      value={people}
-                      onChange={(e) => {
-                        const parsed = Number.parseInt(e.target.value, 10);
-                        if (!Number.isNaN(parsed)) {
-                          updateDraft({ people: Math.min(99, Math.max(2, parsed)) });
-                        }
-                      }}
-                      aria-label={dict.participantsStep.peopleCountLabel}
-                      className="w-12 bg-transparent text-center text-[17px] font-bold tabular-nums text-foreground focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                    />
-
-                    <button
-                      type="button"
-                      aria-label="Increase participants"
-                      disabled={people >= 99}
-                      onClick={() => updateDraft({ people: Math.min(99, people + 1) })}
-                      className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
+                  <div className="flex min-w-[3.2rem] items-center justify-center text-[24px] font-bold text-accent">
+                    <RollingNumber value={people} />
                   </div>
-                </BeamSurface>
-              </div>
+
+                  <button
+                    type="button"
+                    aria-label="Increase participants"
+                    disabled={people >= 99}
+                    onClick={() => updateDraft({ people: Math.min(99, people + 1) })}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-foreground transition-colors hover:bg-surface disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <Plus className="h-4.5 w-4.5" />
+                  </button>
+                </div>
+              </BeamSurface>
             </div>
           </motion.div>
         )}

@@ -28,13 +28,12 @@ function StreamedTitle({ prefix, highlight }: { prefix: string; highlight: strin
   }, [allWords.length]);
 
   return (
-    <h1 className="text-[36px] leading-[1.06] font-bold tracking-[-0.025em] text-foreground sm:text-[48px] lg:text-[54px]">
-      {allWords.map((word, idx) => {
+    <h1 className="text-[34px] leading-[1.08] font-bold tracking-[-0.025em] text-foreground sm:text-[46px] lg:text-[52px]">
+      {allWords.slice(0, prefixCount).map((word, idx) => {
         const isVisible = idx < visibleCount;
-        const isHighlight = idx >= prefixCount;
         return (
           <motion.span
-            key={`${word}-${idx}`}
+            key={`p-${word}-${idx}`}
             initial={{ opacity: 0, filter: "blur(8px)", y: 6 }}
             animate={
               isVisible
@@ -42,13 +41,35 @@ function StreamedTitle({ prefix, highlight }: { prefix: string; highlight: strin
                 : { opacity: 0, filter: "blur(8px)", y: 6 }
             }
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className={isHighlight ? "inline-block text-accent" : "inline-block"}
+            className="inline-block"
           >
             {word}
-            {idx < allWords.length - 1 ? "\u00A0" : ""}
+            {"\u00A0"}
           </motion.span>
         );
       })}
+      <span className="inline-block whitespace-nowrap text-accent">
+        {allWords.slice(prefixCount).map((word, idx) => {
+          const globalIdx = prefixCount + idx;
+          const isVisible = globalIdx < visibleCount;
+          return (
+            <motion.span
+              key={`h-${word}-${idx}`}
+              initial={{ opacity: 0, filter: "blur(8px)", y: 6 }}
+              animate={
+                isVisible
+                  ? { opacity: 1, filter: "blur(0px)", y: 0 }
+                  : { opacity: 0, filter: "blur(8px)", y: 6 }
+              }
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="inline-block"
+            >
+              {word}
+              {idx < allWords.length - prefixCount - 1 ? "\u00A0" : ""}
+            </motion.span>
+          );
+        })}
+      </span>
     </h1>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Loader2, Sparkles } from "lucide-react";
+import { Check, Compass, Loader2 } from "lucide-react";
 import { motion } from "motion/react";
 import type { MockTaskItem } from "@/shared/api/fixtures/mock-outing";
 import { cn } from "@/shared/lib/cn";
@@ -35,7 +35,7 @@ export function BoardTaskList({
     <div className="rounded-[22px] border border-border bg-background/90 p-5 sm:p-6 shadow-xs backdrop-blur-md">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <Sparkles className="h-5 w-5 text-accent" />
+          <Compass className="h-5 w-5 text-accent" />
           <h2 className="text-[18px] font-bold tracking-tight text-foreground">
             {title}
           </h2>

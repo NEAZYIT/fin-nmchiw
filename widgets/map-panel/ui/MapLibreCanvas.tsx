@@ -8,7 +8,9 @@ import type { Place, Plan } from "@/entities/outing";
 interface MapLibreCanvasProps {
   plan: Plan;
   selectedPlaceId: string | null;
+  hoveredPlaceId?: string | null;
   onSelectPlace: (placeId: string) => void;
+  onHoverPlace?: (placeId: string | null) => void;
 }
 
 const DEFAULT_STYLE_URL =
@@ -18,13 +20,15 @@ const DEFAULT_STYLE_URL =
 export function MapLibreCanvas({
   plan,
   selectedPlaceId,
+  hoveredPlaceId = null,
   onSelectPlace,
+  onHoverPlace,
 }: MapLibreCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement }>>(
-    new Map()
-  );
+  const markersRef = useRef<
+    Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement }>
+  >(new Map());
 
   const validPlaces = plan.places.filter(
     (p): p is Place & { latitude: number; longitude: number } =>
@@ -46,8 +50,14 @@ export function MapLibreCanvas({
       attributionControl: false,
     });
 
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: false }),
+      "top-left"
+    );
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      "bottom-right"
+    );
 
     map.on("load", () => {
       if (plan.route.status === "verified" && plan.route.geometry) {
@@ -91,9 +101,11 @@ export function MapLibreCanvas({
       btn.type = "button";
       btn.textContent = String(idx + 1);
       btn.className =
-        "flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#1265D8] text-xs font-bold text-white shadow-md transition-transform hover:scale-110 cursor-pointer";
+        "flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#1265D8] text-xs font-bold text-white shadow-md transition-transform duration-150 hover:scale-115 cursor-pointer";
       btn.setAttribute("aria-label", place.name);
       btn.addEventListener("click", () => onSelectPlace(place.id));
+      btn.addEventListener("mouseenter", () => onHoverPlace?.(place.id));
+      btn.addEventListener("mouseleave", () => onHoverPlace?.(null));
 
       const marker = new maplibregl.Marker({ element: btn })
         .setLngLat([place.longitude, place.latitude])
@@ -115,26 +127,37 @@ export function MapLibreCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.id]);
 
-  // Sync selected marker highlight & center
+  // Sync active/hovered marker highlight & smooth pan
   useEffect(() => {
     const map = mapRef.current;
+    const focusId = hoveredPlaceId ?? selectedPlaceId;
+
     for (const [id, { el }] of markersRef.current.entries()) {
       const isSelected = id === selectedPlaceId;
-      el.style.transform = isSelected ? "scale(1.22)" : "scale(1)";
-      el.style.backgroundColor = isSelected ? "#151515" : "#1265D8";
-      el.style.zIndex = isSelected ? "20" : "10";
+      const isHovered = id === hoveredPlaceId;
+      el.style.transform = isHovered
+        ? "scale(1.28)"
+        : isSelected
+          ? "scale(1.18)"
+          : "scale(1)";
+      el.style.backgroundColor = isHovered
+        ? "#0f4fb3"
+        : isSelected
+          ? "#151515"
+          : "#1265D8";
+      el.style.zIndex = isHovered || isSelected ? "20" : "10";
     }
 
-    if (map && selectedPlaceId) {
-      const target = validPlaces.find((p) => p.id === selectedPlaceId);
+    if (map && focusId) {
+      const target = validPlaces.find((p) => p.id === focusId);
       if (target) {
         map.easeTo({
           center: [target.longitude, target.latitude],
-          duration: 350,
+          duration: 320,
         });
       }
     }
-  }, [selectedPlaceId, validPlaces]);
+  }, [hoveredPlaceId, selectedPlaceId, validPlaces]);
 
   return (
     <div

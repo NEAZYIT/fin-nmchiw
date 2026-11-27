@@ -7,11 +7,12 @@ import {
   Check,
   Clock,
   Moon,
+  SlidersHorizontal,
   Sun,
   Sunrise,
 } from "lucide-react";
-import { motion } from "motion/react";
-import { useEffect, useMemo } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useState } from "react";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import {
@@ -55,6 +56,8 @@ export function ScheduleSelector() {
   const durationMinutes = useOutingStore((s) => s.draft.durationMinutes);
   const updateDraft = useOutingStore((s) => s.updateDraft);
 
+  const [mode, setMode] = useState<"auto" | "manual">("auto");
+  const [selectedPreset, setSelectedPreset] = useState<DayPreset>("today");
   const dict = dictionaries[locale];
 
   const todayDate = useMemo(() => resolveDayPresetDate("today"), []);
@@ -80,6 +83,7 @@ export function ScheduleSelector() {
   };
 
   const handleSelectDay = (preset: DayPreset) => {
+    setSelectedPreset(preset);
     const nextDate = dayDateMap[preset];
     const currentSlot =
       (Object.keys(SLOT_START_TIMES) as SlotPreset[]).find(
@@ -108,164 +112,222 @@ export function ScheduleSelector() {
   };
 
   return (
-    <div className="space-y-6">
-      <OpenUIHeading
-        prefix={dict.scheduleStep.titlePrefix}
-        highlight={dict.scheduleStep.titleHighlight}
-        subtitle={dict.scheduleStep.subtitle}
-      />
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <OpenUIHeading
+          prefix={dict.scheduleStep.titlePrefix}
+          highlight={dict.scheduleStep.titleHighlight}
+          subtitle={dict.scheduleStep.subtitle}
+        />
 
-      <motion.div
-        initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
-        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-        transition={{ duration: 0.34, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
-        className="space-y-3.5"
-      >
-        {/* Row 1: Day presets */}
-        <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
-          {DAY_OPTIONS.map((item) => {
-            const Icon = item.icon;
-            const targetDate = dayDateMap[item.id];
-            const active = activeDate === targetDate;
-            return (
-              <BeamSurface key={item.id} active={active} rounded="2xl" className="group">
-                <button
-                  type="button"
-                  onClick={() => handleSelectDay(item.id)}
-                  aria-pressed={active}
-                  className="relative flex min-h-[58px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2.5 text-left cursor-pointer"
-                >
-                  <Icon
-                    className={cn(
-                      "h-4.5 w-4.5 shrink-0",
-                      active ? "text-accent" : "text-muted"
-                    )}
-                  />
-                  <span className="whitespace-nowrap text-[15px] font-semibold text-foreground">
-                    {dict.scheduleStep.days[item.id]}
-                  </span>
-                  {active && (
-                    <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
-                      <Check className="h-3 w-3" strokeWidth={3} />
-                    </span>
-                  )}
-                </button>
-              </BeamSurface>
-            );
-          })}
+        {/* Auto / Manuel Toggle */}
+        <div className="inline-flex rounded-full border border-border bg-surface p-1 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => setMode("auto")}
+            className={cn(
+              "rounded-full px-3.5 py-1.5 transition-colors cursor-pointer",
+              mode === "auto"
+                ? "bg-foreground text-background"
+                : "text-muted hover:text-foreground"
+            )}
+          >
+            {locale === "darija" ? "سريع" : "Rapide"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("manual")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 transition-colors cursor-pointer",
+              mode === "manual"
+                ? "bg-foreground text-background"
+                : "text-muted hover:text-foreground"
+            )}
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>{locale === "darija" ? "يدوي" : "Manuel"}</span>
+          </button>
         </div>
+      </div>
 
-        {/* Row 2: Time of day */}
-        <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-3">
-          {SLOT_OPTIONS.map((item) => {
-            const Icon = item.icon;
-            const slotTime = SLOT_START_TIMES[item.id].time;
-            const disabled = isSlotInPastForDate(activeDate, item.id);
-            const active = startTime === slotTime && !disabled;
-            return (
-              <BeamSurface
-                key={item.id}
-                active={active}
-                rounded="2xl"
-                className={cn("group", disabled && "opacity-45")}
-              >
-                <button
-                  type="button"
-                  disabled={disabled}
-                  title={disabled ? dict.scheduleStep.pastSlotHint : undefined}
-                  onClick={() => updateDraft({ startTime: slotTime })}
-                  aria-pressed={active}
-                  className="relative flex min-h-[58px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2.5 text-left cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Icon
-                    className={cn(
-                      "h-4.5 w-4.5 shrink-0",
-                      active ? "text-accent" : "text-muted"
-                    )}
-                  />
-                  <span className="whitespace-nowrap text-[15px] font-semibold text-foreground">
-                    {dict.scheduleStep.slots[item.id]}
-                  </span>
-                  {active && (
-                    <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
-                      <Check className="h-3 w-3" strokeWidth={3} />
-                    </span>
-                  )}
-                </button>
-              </BeamSurface>
-            );
-          })}
-        </div>
+      <AnimatePresence mode="wait">
+        {mode === "auto" ? (
+          <motion.div
+            key="auto"
+            initial={{ opacity: 0, filter: "blur(6px)", y: 6 }}
+            animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
+            exit={{ opacity: 0, filter: "blur(6px)", y: -6 }}
+            transition={{ duration: 0.24 }}
+            className="space-y-3"
+          >
+            {/* Row 1: Day presets */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {DAY_OPTIONS.map((item) => {
+                const Icon = item.icon;
+                const active = selectedPreset === item.id;
+                return (
+                  <BeamSurface key={item.id} active={active} rounded="2xl" className="group">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectDay(item.id)}
+                      aria-pressed={active}
+                      className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-left cursor-pointer"
+                    >
+                      <Icon
+                        className={cn(
+                          "h-4.5 w-4.5 shrink-0",
+                          active ? "text-accent" : "text-muted"
+                        )}
+                      />
+                      <span className="whitespace-nowrap text-[15px] font-semibold text-foreground">
+                        {dict.scheduleStep.days[item.id]}
+                      </span>
+                      {active && (
+                        <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  </BeamSurface>
+                );
+              })}
+            </div>
 
-        {/* Row 3: Duration (never truncates) */}
-        <div className="flex flex-wrap gap-3">
-          {DURATION_OPTIONS.map((item) => {
-            const active = durationMinutes === item.minutes;
-            return (
-              <BeamSurface
-                key={item.key}
-                active={active}
-                rounded="2xl"
-                className="group flex-1 min-w-[130px]"
-              >
-                <button
-                  type="button"
-                  onClick={() => updateDraft({ durationMinutes: item.minutes })}
-                  aria-pressed={active}
-                  className="relative flex min-h-[56px] w-full items-center justify-center gap-2 rounded-[15px] px-4 py-2.5 text-center cursor-pointer"
-                >
-                  <Clock
-                    className={cn(
-                      "h-4 w-4 shrink-0",
-                      active ? "text-accent" : "text-muted"
-                    )}
-                  />
-                  <span className="whitespace-nowrap text-[14px] font-semibold text-foreground">
-                    {dict.scheduleStep.durations[item.key]}
-                  </span>
-                  {active && (
-                    <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
-                      <Check className="h-3 w-3" strokeWidth={3} />
-                    </span>
-                  )}
-                </button>
-              </BeamSurface>
-            );
-          })}
-        </div>
+            {/* Row 2: Time of day */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {SLOT_OPTIONS.map((item) => {
+                const Icon = item.icon;
+                const slotTime = SLOT_START_TIMES[item.id].time;
+                const disabled = isSlotInPastForDate(activeDate, item.id);
+                const active = startTime === slotTime && !disabled;
+                return (
+                  <BeamSurface
+                    key={item.id}
+                    active={active}
+                    rounded="2xl"
+                    className={cn("group", disabled && "opacity-45")}
+                  >
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      title={disabled ? dict.scheduleStep.pastSlotHint : undefined}
+                      onClick={() => updateDraft({ startTime: slotTime })}
+                      aria-pressed={active}
+                      className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-left cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Icon
+                        className={cn(
+                          "h-4.5 w-4.5 shrink-0",
+                          active ? "text-accent" : "text-muted"
+                        )}
+                      />
+                      <span className="whitespace-nowrap text-[15px] font-semibold text-foreground">
+                        {dict.scheduleStep.slots[item.id]}
+                      </span>
+                      {active && (
+                        <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  </BeamSurface>
+                );
+              })}
+            </div>
 
-        {/* Free Custom Date & Time Picker */}
-        <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
-          <BeamSurface rounded="2xl">
-            <label className="flex min-h-[50px] items-center justify-between gap-3 px-4 py-2 text-xs font-medium text-muted">
-              <span className="whitespace-nowrap">Date</span>
-              <input
-                type="date"
-                min={minDate}
-                value={activeDate}
-                onChange={(e) => {
-                  if (e.target.value) updateDraft({ date: e.target.value });
-                }}
-                className="bg-transparent text-sm font-semibold text-foreground focus:outline-none cursor-pointer"
-              />
-            </label>
-          </BeamSurface>
+            {/* Row 3: Duration (2x2 on small, 2x2 or generous wrap so Toute la journée never clips) */}
+            <div className="grid grid-cols-2 gap-3">
+              {DURATION_OPTIONS.map((item) => {
+                const active = durationMinutes === item.minutes;
+                return (
+                  <BeamSurface key={item.key} active={active} rounded="2xl" className="group">
+                    <button
+                      type="button"
+                      onClick={() => updateDraft({ durationMinutes: item.minutes })}
+                      aria-pressed={active}
+                      className="relative flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[15px] px-4 py-2 text-center cursor-pointer"
+                    >
+                      <Clock
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          active ? "text-accent" : "text-muted"
+                        )}
+                      />
+                      <span className="whitespace-nowrap text-[14px] font-semibold text-foreground">
+                        {dict.scheduleStep.durations[item.key]}
+                      </span>
+                      {active && (
+                        <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      )}
+                    </button>
+                  </BeamSurface>
+                );
+              })}
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key="manual"
+            initial={{ opacity: 0, filter: "blur(6px)", y: 6 }}
+            animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
+            exit={{ opacity: 0, filter: "blur(6px)", y: -6 }}
+            transition={{ duration: 0.24 }}
+            className="grid grid-cols-1 gap-3.5 sm:grid-cols-3"
+          >
+            <BeamSurface rounded="2xl">
+              <label className="flex flex-col gap-1.5 px-4 py-3 text-xs font-medium text-muted">
+                <span>Date</span>
+                <input
+                  type="date"
+                  min={minDate}
+                  value={activeDate}
+                  onChange={(e) => {
+                    if (e.target.value) updateDraft({ date: e.target.value });
+                  }}
+                  className="bg-transparent text-[15px] font-semibold text-foreground focus:outline-none cursor-pointer"
+                />
+              </label>
+            </BeamSurface>
 
-          <BeamSurface rounded="2xl">
-            <label className="flex min-h-[50px] items-center justify-between gap-3 px-4 py-2 text-xs font-medium text-muted">
-              <span className="whitespace-nowrap">Heure</span>
-              <input
-                type="time"
-                value={startTime}
-                onChange={(e) => {
-                  if (e.target.value) updateDraft({ startTime: e.target.value });
-                }}
-                className="bg-transparent text-sm font-semibold text-foreground focus:outline-none cursor-pointer"
-              />
-            </label>
-          </BeamSurface>
-        </div>
-      </motion.div>
+            <BeamSurface rounded="2xl">
+              <label className="flex flex-col gap-1.5 px-4 py-3 text-xs font-medium text-muted">
+                <span>Heure</span>
+                <input
+                  type="time"
+                  value={startTime}
+                  onChange={(e) => {
+                    if (e.target.value) updateDraft({ startTime: e.target.value });
+                  }}
+                  className="bg-transparent text-[15px] font-semibold text-foreground focus:outline-none cursor-pointer"
+                />
+              </label>
+            </BeamSurface>
+
+            <BeamSurface rounded="2xl">
+              <label className="flex flex-col gap-1.5 px-4 py-3 text-xs font-medium text-muted">
+                <span>Durée (heures)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={Math.max(1, Math.round(durationMinutes / 60))}
+                  onChange={(e) => {
+                    const hrs = Number.parseInt(e.target.value, 10);
+                    if (!Number.isNaN(hrs)) {
+                      updateDraft({
+                        durationMinutes: Math.min(720, Math.max(60, hrs * 60)),
+                      });
+                    }
+                  }}
+                  className="bg-transparent text-[15px] font-semibold text-foreground focus:outline-none"
+                />
+              </label>
+            </BeamSurface>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

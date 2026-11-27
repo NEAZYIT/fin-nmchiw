@@ -1,15 +1,18 @@
 "use client";
 
 import {
+  Camera,
   Check,
   Compass,
   Landmark,
   MapPin,
+  Palette,
   ShoppingBag,
-  Sparkles,
+  Shuffle,
   Sun,
   Trees,
   Utensils,
+  Waves,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { dictionaries } from "@/shared/i18n";
@@ -27,6 +30,9 @@ const INTEREST_OPTIONS = [
   { id: "nature", icon: Trees },
   { id: "shopping", icon: ShoppingBag },
   { id: "activities", icon: Compass },
+  { id: "beach", icon: Waves, labelFr: "Plage & corniche", labelDarija: "البحر والكورنيش" },
+  { id: "art", icon: Palette, labelFr: "Art & galeries", labelDarija: "الفن والمعارض" },
+  { id: "photo", icon: Camera, labelFr: "Spots photo", labelDarija: "بلايص التصاور" },
 ] as const;
 
 export function InterestsSelector() {
@@ -52,44 +58,51 @@ export function InterestsSelector() {
   const perPersonMad = centimesToMad(draft.budgetPerPersonCentimes);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <OpenUIHeading
         prefix={dict.interestsStep.titlePrefix}
         highlight={dict.interestsStep.titleHighlight}
         subtitle={dict.interestsStep.subtitle}
       />
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-2.5">
         {INTEREST_OPTIONS.map((item, idx) => {
           const Icon = item.icon;
           const active = draft.interests.includes(item.id);
+          const label =
+            "labelFr" in item
+              ? locale === "darija"
+                ? item.labelDarija
+                : item.labelFr
+              : dict.interestsStep.options[item.id];
+
           return (
             <motion.div
               key={item.id}
-              initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
+              initial={{ opacity: 0, filter: "blur(8px)", x: 12 }}
               animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
               transition={{
-                duration: 0.28,
-                delay: 0.08 + idx * 0.035,
+                duration: 0.25,
+                delay: 0.06 + idx * 0.025,
                 ease: [0.22, 1, 0.36, 1],
               }}
-              className="flex-1 min-w-[165px]"
+              className="flex-1 min-w-[150px]"
             >
               <BeamSurface active={active} rounded="2xl" className="group">
                 <button
                   type="button"
                   onClick={() => toggleInterest(item.id)}
                   aria-pressed={active}
-                  className="relative flex min-h-[60px] w-full items-center gap-3 rounded-[15px] px-3.5 py-2.5 text-left cursor-pointer"
+                  className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-left cursor-pointer"
                 >
                   <Icon
                     className={cn(
-                      "h-4.5 w-4.5 shrink-0 transition-colors",
+                      "h-4 w-4 shrink-0 transition-colors",
                       active ? "text-accent" : "text-muted group-hover:text-foreground"
                     )}
                   />
                   <span className="text-[14px] font-semibold leading-snug text-foreground">
-                    {dict.interestsStep.options[item.id]}
+                    {label}
                   </span>
                   {active && (
                     <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
@@ -103,18 +116,18 @@ export function InterestsSelector() {
         })}
 
         <motion.div
-          initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
+          initial={{ opacity: 0, filter: "blur(8px)", x: 12 }}
           animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-          transition={{ duration: 0.28, delay: 0.34, ease: [0.22, 1, 0.36, 1] }}
-          className="flex-1 min-w-[165px]"
+          transition={{ duration: 0.25, delay: 0.32, ease: [0.22, 1, 0.36, 1] }}
+          className="flex-1 min-w-[150px]"
         >
           <BeamSurface rounded="2xl" className="group">
             <button
               type="button"
               onClick={handleSurprise}
-              className="flex min-h-[60px] w-full items-center justify-center gap-2 rounded-[15px] px-3.5 py-2.5 text-[14px] font-semibold text-accent cursor-pointer"
+              className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-[15px] px-3.5 py-2 text-[14px] font-semibold text-accent cursor-pointer"
             >
-              <Sparkles className="h-4 w-4 shrink-0" />
+              <Shuffle className="h-4 w-4 shrink-0" />
               <span>{dict.interestsStep.surpriseCta}</span>
             </button>
           </BeamSurface>
