@@ -47,6 +47,36 @@ body {
   color: var(--foreground);
   font-family: var(--font-schibsted), system-ui, -apple-system, sans-serif;
   overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* Sleek modern scrollbar (hidden until hover, 4px translucent thumb) */
+.scrollbar-modern {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.scrollbar-modern:hover {
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.scrollbar-modern::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.scrollbar-modern::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scrollbar-modern::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+}
+
+.scrollbar-modern:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
 }
 
 /* Progressive radial reveal + soft blur for View Transition API theme switching */

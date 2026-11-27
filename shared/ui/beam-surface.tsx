@@ -50,7 +50,7 @@ export function BeamSurface({
       onMouseMove={handleMouseMove}
       onMouseLeave={() => setPos((prev) => ({ ...prev, hovered: false }))}
       className={cn(
-        "relative p-[3px] border transition-colors duration-200 backdrop-blur-md",
+        "relative p-[3px] border transition-colors duration-200 backdrop-blur-md select-none",
         outerRadius,
         active
           ? "border-accent/45 bg-accent/[0.06]"

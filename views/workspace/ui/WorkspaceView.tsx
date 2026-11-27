@@ -162,7 +162,7 @@ export function WorkspaceView() {
               : "flex-1 min-h-[calc(100dvh-6.2rem)]"
           )}
         >
-          <div className="flex-1 space-y-5 overflow-y-auto pb-6 pr-1">
+          <div className="scrollbar-modern flex-1 space-y-5 overflow-y-auto pb-6 pr-1">
             {/* Outing Header */}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -279,6 +279,11 @@ export function WorkspaceView() {
                         <button
                           type="button"
                           onClick={() => {
+                            if (isSelected) {
+                              setSelectedPlaceId(null);
+                              setDetailPlaceId(null);
+                              return;
+                            }
                             setSelectedPlaceId(place.id);
                             setDetailPlaceId(place.id);
                           }}
@@ -409,6 +414,11 @@ export function WorkspaceView() {
                 selectedPlaceId={selectedPlaceId}
                 hoveredPlaceId={hoveredPlaceId}
                 onSelectPlace={(id) => {
+                  if (selectedPlaceId === id) {
+                    setSelectedPlaceId(null);
+                    setDetailPlaceId(null);
+                    return;
+                  }
                   setSelectedPlaceId(id);
                   setDetailPlaceId(id);
                 }}

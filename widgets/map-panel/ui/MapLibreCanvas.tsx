@@ -2,8 +2,10 @@
 
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useEffect, useRef } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Place, Plan } from "@/entities/outing";
+import { centimesToMad } from "@/shared/lib/money";
 
 interface MapLibreCanvasProps {
   plan: Plan;
@@ -29,10 +31,17 @@ export function MapLibreCanvas({
   const markersRef = useRef<
     Map<string, { marker: maplibregl.Marker; pill: HTMLSpanElement }>
   >(new Map());
+  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(
+    null
+  );
 
-  const validPlaces = plan.places.filter(
-    (p): p is Place & { latitude: number; longitude: number } =>
-      typeof p.latitude === "number" && typeof p.longitude === "number"
+  const validPlaces = useMemo(
+    () =>
+      plan.places.filter(
+        (p): p is Place & { latitude: number; longitude: number } =>
+          typeof p.latitude === "number" && typeof p.longitude === "number"
+      ),
+    [plan.places]
   );
 
   useEffect(() => {
@@ -137,7 +146,7 @@ export function MapLibreCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.id]);
 
-  // Sync active/hovered inner pill style & smooth pan
+  // Sync active/hovered inner pill style, smooth pan & floating marker tooltip position
   useEffect(() => {
     const map = mapRef.current;
     const focusId = hoveredPlaceId ?? selectedPlaceId;
@@ -158,7 +167,27 @@ export function MapLibreCanvas({
       marker.getElement().style.zIndex = isHovered || isSelected ? "20" : "10";
     }
 
-    if (map && focusId) {
+    if (!map) return;
+
+    const updateHoverCoords = () => {
+      if (!hoveredPlaceId) {
+        setHoverPoint((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const hoveredTarget = validPlaces.find((p) => p.id === hoveredPlaceId);
+      if (!hoveredTarget) {
+        setHoverPoint((prev) => (prev === null ? prev : null));
+        return;
+      }
+      const pt = map.project([hoveredTarget.longitude, hoveredTarget.latitude]);
+      setHoverPoint((prev) =>
+        prev && Math.abs(prev.x - pt.x) < 0.5 && Math.abs(prev.y - pt.y) < 0.5
+          ? prev
+          : { x: pt.x, y: pt.y }
+      );
+    };
+
+    if (focusId) {
       const target = validPlaces.find((p) => p.id === focusId);
       if (target) {
         map.easeTo({
@@ -167,12 +196,56 @@ export function MapLibreCanvas({
         });
       }
     }
+
+    updateHoverCoords();
+    map.on("move", updateHoverCoords);
+    return () => {
+      map.off("move", updateHoverCoords);
+    };
   }, [hoveredPlaceId, selectedPlaceId, validPlaces]);
 
+  const hoveredPlace = hoveredPlaceId
+    ? validPlaces.find((p) => p.id === hoveredPlaceId) ?? null
+    : null;
+
   return (
-    <div
-      ref={containerRef}
-      className="h-full min-h-[340px] w-full rounded-[18px] overflow-hidden"
-    />
+    <div className="relative h-full min-h-[340px] w-full rounded-[18px] overflow-hidden">
+      <div ref={containerRef} className="h-full w-full" />
+
+      {/* Floating Hover Preview Card anchored above the hovered marker */}
+      <AnimatePresence>
+        {hoveredPlace && hoverPoint && (
+          <motion.div
+            key={hoveredPlace.id}
+            initial={{ opacity: 0, filter: "blur(6px)", y: 6, scale: 0.96 }}
+            animate={{ opacity: 1, filter: "blur(0px)", y: 0, scale: 1 }}
+            exit={{ opacity: 0, filter: "blur(4px)", y: 4, scale: 0.96 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            style={{
+              left: hoverPoint.x,
+              top: hoverPoint.y,
+            }}
+            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[calc(100%+18px)] w-56 rounded-2xl border border-border bg-background/95 p-3 shadow-xl backdrop-blur-md"
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-accent">
+              {hoveredPlace.category}
+            </p>
+            <p className="mt-0.5 truncate text-xs font-bold text-foreground">
+              {hoveredPlace.name}
+            </p>
+            <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted">
+              {hoveredPlace.description}
+            </p>
+            {hoveredPlace.cost.maxCentimes !== null && (
+              <p className="mt-1.5 text-[11px] font-semibold text-foreground">
+                {hoveredPlace.cost.maxCentimes === 0
+                  ? "Gratuit"
+                  : `${centimesToMad(hoveredPlace.cost.maxCentimes)} DH / pers.`}
+              </p>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
