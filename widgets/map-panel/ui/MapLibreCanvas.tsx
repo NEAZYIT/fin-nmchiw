@@ -2,11 +2,12 @@
 
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Layers } from "lucide-react";
+import { Layers, Minus, Plus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Place, Plan } from "@/entities/outing";
 import { centimesToMad } from "@/shared/lib/money";
+import { useOutingStore } from "@/shared/store";
 
 interface MapLibreCanvasProps {
   plan: Plan;
@@ -114,6 +115,7 @@ export function MapLibreCanvas({
     Map<string, { marker: maplibregl.Marker; pill: HTMLSpanElement }>
   >(new Map());
 
+  const locale = useOutingStore((s) => s.locale);
   const [mapMode, setMapMode] = useState<"street" | "satellite">("street");
   const [snappedGeometry, setSnappedGeometry] = useState<GeoJSON.Geometry | null>(
     null
@@ -187,10 +189,6 @@ export function MapLibreCanvas({
       attributionControl: false,
     });
 
-    map.addControl(
-      new maplibregl.NavigationControl({ showCompass: false }),
-      "top-left"
-    );
     map.addControl(
       new maplibregl.AttributionControl({ compact: true }),
       "bottom-right"
@@ -323,15 +321,45 @@ export function MapLibreCanvas({
     <div className="relative h-full min-h-[340px] w-full rounded-[18px] overflow-hidden">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Street / Satellite Toggle */}
-      <button
-        type="button"
-        onClick={handleToggleStyle}
-        className="absolute left-14 top-2.5 z-20 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-surface cursor-pointer"
-      >
-        <Layers className="h-3.5 w-3.5 text-accent" />
-        <span>{mapMode === "street" ? "Satellite" : "Carte"}</span>
-      </button>
+      {/* iOS Glass Top-Left Controls: + / - Zoom & Street / Satellite Toggle */}
+      <div className="absolute left-3.5 top-3.5 z-20 flex items-center gap-2">
+        <div className="inline-flex items-center overflow-hidden rounded-full border border-border/80 bg-background/75 shadow-sm backdrop-blur-xl">
+          <button
+            type="button"
+            aria-label="Zoom in"
+            onClick={() => mapRef.current?.zoomIn({ duration: 220 })}
+            className="flex h-9 w-9 items-center justify-center text-foreground transition-colors hover:bg-selected/70 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <span className="h-4 w-px bg-border/80" />
+          <button
+            type="button"
+            aria-label="Zoom out"
+            onClick={() => mapRef.current?.zoomOut({ duration: 220 })}
+            className="flex h-9 w-9 items-center justify-center text-foreground transition-colors hover:bg-selected/70 cursor-pointer"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleToggleStyle}
+          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/80 bg-background/75 px-3.5 text-xs font-semibold text-foreground shadow-sm backdrop-blur-xl transition-colors hover:bg-selected/70 cursor-pointer"
+        >
+          <Layers className="h-3.5 w-3.5 text-accent" />
+          <span>
+            {mapMode === "street"
+              ? locale === "darija"
+                ? "القمر الصناعي"
+                : "Satellite"
+              : locale === "darija"
+                ? "الخريطة"
+                : "Carte"}
+          </span>
+        </button>
+      </div>
 
       {/* Floating Hover Preview Card anchored above the hovered marker */}
       <AnimatePresence>

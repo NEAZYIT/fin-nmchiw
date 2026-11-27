@@ -43,11 +43,12 @@ export function PlaceDetailSheet({
     if (min === 0 && (max === 0 || max === null)) {
       return dict.workspacePage.freeLabel;
     }
+    const unit = locale === "darija" ? "درهم" : "DH / pers.";
     if (min !== null && max !== null && min !== max) {
-      return `${centimesToMad(min)}–${centimesToMad(max)} DH / pers.`;
+      return `${centimesToMad(min)}–${centimesToMad(max)} ${unit}`;
     }
-    if (max !== null) return `${centimesToMad(max)} DH / pers.`;
-    if (min !== null) return `${centimesToMad(min)} DH / pers.`;
+    if (max !== null) return `${centimesToMad(max)} ${unit}`;
+    if (min !== null) return `${centimesToMad(min)} ${unit}`;
     return dict.common.unknown;
   };
 
