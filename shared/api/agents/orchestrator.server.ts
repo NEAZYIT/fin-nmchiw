@@ -84,6 +84,7 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
   const cityName = preferences.city.name;
   const isDarija = locale === "darija";
   const collectedSources = new Map<string, Source>();
+  let sourceCounter = 0;
   let searchCallCount = 0;
   let geocodeCallCount = 0;
 
@@ -143,8 +144,19 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
           });
 
           const nowIso = new Date().toISOString();
-          const stepSources = results.map((r, idx) => {
-            const id = `src-${collectedSources.size + idx + 1}`;
+          const stepSources = results.map((r) => {
+            const existing = collectedSources.get(r.url);
+            if (existing) {
+              return {
+                id: existing.id,
+                title: existing.title,
+                domain: existing.domain,
+                url: existing.url,
+                snippet: r.snippet,
+              };
+            }
+            sourceCounter += 1;
+            const id = `src-${sourceCounter}`;
             const source: Source = {
               id,
               title: r.title,
