@@ -107,7 +107,7 @@ export function CitySelector() {
         </BeamSurface>
       </motion.div>
 
-      <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 xl:grid-cols-3">
         {visibleCities.map((city, idx) => (
           <motion.div
             key={city.id}
