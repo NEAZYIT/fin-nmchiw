@@ -2,6 +2,7 @@ export interface MoroccanCity {
   id: string;
   name: string;
   nameDarija: string;
+  aliases?: string[];
   region: string;
   countryCode: "MA";
   center: [number, number]; // [longitude, latitude]

@@ -1,187 +1,114 @@
 "use client";
 
-import { Check, MapPin, Plus, Search } from "lucide-react";
-import { motion } from "motion/react";
-import { useMemo, useState } from "react";
-import { MOROCCAN_CITIES, type MoroccanCity } from "@/shared/config/cities";
+import { Plus, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { MoroccanCity } from "@/shared/config/cities";
+import { normalizeCityName } from "@/shared/config/city-search";
 import { dictionaries } from "@/shared/i18n";
 import { useOutingStore } from "@/shared/store";
-import { BeamSurface, Input } from "@/shared/ui";
+import { BeamSurface, Button, Input } from "@/shared/ui";
 import { OpenUIHeading } from "@/shared/ui/openui";
 import { CityCard } from "./CityCard";
 
+interface CityPage {
+  cities: MoroccanCity[];
+  exact: boolean;
+  nextCursor: number | null;
+}
+
 export function CitySelector() {
   const locale = useOutingStore((s) => s.locale);
-  const selectedCity = useOutingStore((s) => s.draft.city);
+  const selected = useOutingStore((s) => s.draft.city);
   const setCity = useOutingStore((s) => s.setCity);
   const [query, setQuery] = useState("");
-
+  const [request, setRequest] = useState({ query: "", cursor: 0, attempt: 0 });
+  const [result, setResult] = useState<(CityPage & { query: string }) | null>(null);
+  const [finished, setFinished] = useState<typeof request | null>(null);
+  const [error, setError] = useState(false);
+  const normalized = normalizeCityName(query);
+  const rtl = locale === "darija";
   const dict = dictionaries[locale];
-  const normalizedQuery = query.trim().toLowerCase();
+  const loading = request !== finished || request.query !== normalized;
+  const current = result?.query === normalized ? result : null;
 
-  const visibleCities = useMemo(() => {
-    if (!normalizedQuery) {
-      const featured = MOROCCAN_CITIES.filter((c) => c.featured);
-      const selectedExtra =
-        selectedCity && !featured.some((c) => c.id === selectedCity.id)
-          ? MOROCCAN_CITIES.find((c) => c.id === selectedCity.id)
-          : undefined;
-      return selectedExtra ? [...featured, selectedExtra] : featured;
-    }
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setRequest((prev) => prev.query === normalized ? prev : { query: normalized, cursor: 0, attempt: 0 });
+    }, 150);
+    return () => window.clearTimeout(timeout);
+  }, [normalized]);
 
-    return MOROCCAN_CITIES.filter(
-      (c) =>
-        c.name.toLowerCase().includes(normalizedQuery) ||
-        c.nameDarija.includes(normalizedQuery) ||
-        c.region.toLowerCase().includes(normalizedQuery)
-    );
-  }, [normalizedQuery, selectedCity]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams({ q: request.query, cursor: String(request.cursor) });
+    fetch(`/api/cities?${params}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("City search");
+        return response.json() as Promise<CityPage>;
+      })
+      .then((page) => {
+        if (controller.signal.aborted) return;
+        setResult((previous) => ({
+          ...page,
+          query: request.query,
+          cities: request.cursor && previous?.query === request.query ? [...previous.cities, ...page.cities] : page.cities,
+        }));
+        setError(false);
+        setFinished(request);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setError(true);
+        setFinished(request);
+      });
+    return () => controller.abort();
+  }, [request]);
 
-  const hasExactMatch = useMemo(
-    () =>
-      MOROCCAN_CITIES.some(
-        (c) => c.name.toLowerCase() === normalizedQuery || c.nameDarija === query.trim()
-      ),
-    [normalizedQuery, query]
-  );
+  const select = (city: { id: string; name: string; countryCode: "MA" }) =>
+    setCity(selected?.id === city.id ? null : { id: city.id, name: city.name, countryCode: "MA" });
 
-  const customCityId = normalizedQuery
-    ? `custom-${normalizedQuery.replace(/[^a-z0-9\u0600-\u06FF]+/gi, "-")}`
-    : "";
-
-  const isCustomSelected =
-    Boolean(selectedCity) &&
-    !MOROCCAN_CITIES.some((c) => c.id === selectedCity?.id);
-
-  const handleSelect = (city: MoroccanCity) => {
-    if (selectedCity?.id === city.id) {
-      setCity(null);
-      return;
-    }
-    setCity({
-      id: city.id,
-      name: city.name,
-      countryCode: city.countryCode,
-    });
-  };
-
-  const handleSelectCustom = () => {
-    const cleanName = query.trim();
-    if (!cleanName) return;
-    if (selectedCity?.id === customCityId) {
-      setCity(null);
-      return;
-    }
-    setCity({
-      id: customCityId,
-      name: cleanName,
-      countryCode: "MA",
-    });
-  };
+  const custom = normalized.length >= 2 && !current?.exact
+    ? { id: `custom-${normalized.replaceAll(" ", "-")}`, name: query.trim(), countryCode: "MA" as const }
+    : !normalized && selected?.id.startsWith("custom-") ? selected : null;
 
   return (
-    <div className="space-y-6">
-      <OpenUIHeading
-        prefix={dict.cityStep.titlePrefix}
-        highlight={dict.cityStep.titleHighlight}
-        subtitle={dict.cityStep.subtitle}
-      />
-
-      <motion.div
-        initial={{ opacity: 0, filter: "blur(8px)", x: 16 }}
-        animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-        transition={{ duration: 0.34, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
-      >
-        <BeamSurface rounded="full">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-4 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted rtl:left-auto rtl:right-4" />
-            <Input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={dict.cityStep.searchPlaceholder}
-              aria-label={dict.cityStep.searchPlaceholder}
-              className="h-13 border-0 bg-transparent pl-11 pr-4 text-[16px] focus-visible:ring-0 rtl:pl-4 rtl:pr-11"
-            />
-          </div>
-        </BeamSurface>
-      </motion.div>
-
-      <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 xl:grid-cols-3">
-        {visibleCities.map((city, idx) => (
-          <motion.div
-            key={city.id}
-            initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
-            animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-            transition={{
-              duration: 0.3,
-              delay: 0.16 + idx * 0.04,
-              ease: [0.22, 1, 0.36, 1],
-            }}
-          >
-            <CityCard
-              city={city}
-              locale={locale}
-              selected={selectedCity?.id === city.id}
-              showRegion={Boolean(normalizedQuery)}
-              onSelect={handleSelect}
-            />
-          </motion.div>
-        ))}
-
-        {/* Custom free-form city option */}
-        {query.trim().length >= 2 && !hasExactMatch && (
-          <motion.div
-            initial={{ opacity: 0, filter: "blur(8px)", x: 14 }}
-            animate={{ opacity: 1, filter: "blur(0px)", x: 0 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <BeamSurface active={selectedCity?.id === customCityId} rounded="2xl">
-              <button
-                type="button"
-                onClick={handleSelectCustom}
-                className="relative flex min-h-[64px] w-full items-center gap-3 rounded-[15px] px-3 py-2.5 text-left cursor-pointer"
-              >
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                  <Plus className="h-4.5 w-4.5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-semibold text-foreground">
-                    {query.trim()}
-                  </p>
-                  <p className="truncate text-[11px] text-muted">Maroc</p>
-                </div>
-                {selectedCity?.id === customCityId && (
-                  <span className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white shadow-sm">
-                    <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                  </span>
-                )}
-              </button>
-            </BeamSurface>
-          </motion.div>
+    <div className="space-y-5 @container">
+      <OpenUIHeading prefix={dict.cityStep.titlePrefix} highlight={dict.cityStep.titleHighlight} subtitle={dict.cityStep.subtitle} />
+      <BeamSurface rounded="full">
+        <div className="relative">
+          <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted" />
+          <Input type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)}
+            placeholder={dict.cityStep.searchPlaceholder} aria-label={dict.cityStep.searchPlaceholder}
+            className="h-13 border-0 bg-transparent ps-11 pe-4 text-base focus-visible:ring-0" />
+        </div>
+      </BeamSurface>
+      <div aria-busy={loading} className="space-y-3">
+        <div role="status" className="text-sm text-muted empty:hidden">
+          {loading ? (rtl ? "كنقلبو على المدن…" : "Recherche des villes…")
+            : error ? (rtl ? "ما قدرناش نقلبو على المدن." : "La recherche est momentanément indisponible.")
+            : current?.cities.length === 0 ? (rtl ? "ما لقينا حتى مدينة. تقدر تزيد الاسم ديالها." : "Aucune ville trouvée. Vous pouvez ajouter son nom.")
+            : null}
+        </div>
+        <div className="grid grid-cols-1 gap-3 @min-[28rem]:grid-cols-2 @min-[44rem]:grid-cols-3">
+          {current?.cities.map((city) => (
+            <CityCard key={city.id} city={city} selected={selected?.id === city.id} locale={locale} onSelect={select} />
+          ))}
+        </div>
+        {custom && (
+          <Button variant="outline" aria-pressed={selected?.id === custom.id}
+            className="h-auto min-h-11 max-w-full whitespace-normal text-start" onClick={() => select(custom)}>
+            <Plus className="size-4 shrink-0" />
+            <span className="break-words">{rtl ? "استعمل" : "Utiliser"} « {custom.name} »</span>
+          </Button>
         )}
-
-        {/* Show active custom city when search cleared */}
-        {!normalizedQuery && isCustomSelected && selectedCity && (
-          <BeamSurface active rounded="2xl">
-            <button
-              type="button"
-              onClick={() => setCity(null)}
-              className="relative flex min-h-[64px] w-full items-center gap-3 rounded-[15px] px-3 py-2.5 text-left cursor-pointer"
-            >
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                <MapPin className="h-4.5 w-4.5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-semibold text-foreground">
-                  {selectedCity.name}
-                </p>
-              </div>
-              <span className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-accent text-white shadow-sm">
-                <Check className="h-3.5 w-3.5" strokeWidth={3} />
-              </span>
-            </button>
-          </BeamSurface>
+        {!loading && (error || current?.nextCursor != null) && (
+          <Button variant="ghost" onClick={() => setRequest((prev) => ({
+            query: normalized,
+            cursor: error ? prev.cursor : current?.nextCursor ?? 0,
+            attempt: prev.attempt + 1,
+          }))}>
+            {error ? (rtl ? "عاود جرّب" : "Réessayer") : (rtl ? "شوف مدن أخرى" : "Voir plus")}
+          </Button>
         )}
       </div>
     </div>
