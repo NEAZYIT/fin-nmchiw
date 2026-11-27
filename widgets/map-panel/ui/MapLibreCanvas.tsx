@@ -2,6 +2,7 @@
 
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { Layers } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Place, Plan } from "@/entities/outing";
@@ -15,9 +16,90 @@ interface MapLibreCanvasProps {
   onHoverPlace?: (placeId: string | null) => void;
 }
 
-const DEFAULT_STYLE_URL =
+const STREET_STYLE_URL =
   process.env.NEXT_PUBLIC_MAP_STYLE_URL ||
   "https://tiles.openfreemap.org/styles/liberty";
+
+const SATELLITE_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    "esri-satellite": {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      attribution: "Esri, Maxar, Earthstar Geographics",
+    },
+    "esri-labels": {
+      type: "raster",
+      tiles: [
+        "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+    },
+  },
+  layers: [
+    {
+      id: "satellite-base",
+      type: "raster",
+      source: "esri-satellite",
+    },
+    {
+      id: "satellite-labels",
+      type: "raster",
+      source: "esri-labels",
+    },
+  ],
+};
+
+function addRouteLayers(
+  map: maplibregl.Map,
+  geometry: GeoJSON.Geometry | null
+) {
+  if (!geometry) return;
+
+  if (map.getSource("outing-route")) {
+    (map.getSource("outing-route") as maplibregl.GeoJSONSource).setData({
+      type: "Feature",
+      properties: {},
+      geometry,
+    });
+    return;
+  }
+
+  map.addSource("outing-route", {
+    type: "geojson",
+    data: {
+      type: "Feature",
+      properties: {},
+      geometry,
+    },
+  });
+
+  map.addLayer({
+    id: "outing-route-casing",
+    type: "line",
+    source: "outing-route",
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: {
+      "line-color": "#ffffff",
+      "line-width": 7,
+      "line-opacity": 0.9,
+    },
+  });
+
+  map.addLayer({
+    id: "outing-route-line",
+    type: "line",
+    source: "outing-route",
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: {
+      "line-color": "#1265d8",
+      "line-width": 4,
+    },
+  });
+}
 
 export function MapLibreCanvas({
   plan,
@@ -31,9 +113,22 @@ export function MapLibreCanvas({
   const markersRef = useRef<
     Map<string, { marker: maplibregl.Marker; pill: HTMLSpanElement }>
   >(new Map());
+
+  const [mapMode, setMapMode] = useState<"street" | "satellite">("street");
+  const [snappedGeometry, setSnappedGeometry] = useState<GeoJSON.Geometry | null>(
+    null
+  );
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(
     null
   );
+
+  const rawCoords = (
+    plan.route.geometry as { coordinates?: unknown[] } | null
+  )?.coordinates;
+  const hasRealRoute = Array.isArray(rawCoords) && rawCoords.length >= 5;
+  const resolvedGeometry = hasRealRoute
+    ? (plan.route.geometry as GeoJSON.Geometry)
+    : (snappedGeometry ?? (plan.route.geometry as GeoJSON.Geometry) ?? null);
 
   const validPlaces = useMemo(
     () =>
@@ -44,10 +139,40 @@ export function MapLibreCanvas({
     [plan.places]
   );
 
+  // Snap sparse (<5 points) routes to real streets via HeiGIT ORS /api/route
+  useEffect(() => {
+    if (hasRealRoute || validPlaces.length < 2) return;
+    const controller = new AbortController();
+
+    fetch("/api/route", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        coordinates: validPlaces.map((p) => [p.longitude, p.latitude]),
+        profile: "driving-car",
+      }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { geometry?: GeoJSON.Geometry } | null) => {
+        if (data?.geometry) {
+          setSnappedGeometry(data.geometry);
+          const map = mapRef.current;
+          if (map && map.isStyleLoaded()) {
+            addRouteLayers(map, data.geometry);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep existing geometry if route snap fails
+      });
+
+    return () => controller.abort();
+  }, [hasRealRoute, plan.id, validPlaces]);
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    // Point MapLibre to classic .js static worker in /public
     maplibregl.setWorkerUrl("/maplibre-gl-worker.js");
 
     const firstCenter: [number, number] = validPlaces[0]
@@ -56,9 +181,9 @@ export function MapLibreCanvas({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: DEFAULT_STYLE_URL,
+      style: STREET_STYLE_URL,
       center: firstCenter,
-      zoom: 13,
+      zoom: 13.5,
       attributionControl: false,
     });
 
@@ -72,50 +197,23 @@ export function MapLibreCanvas({
     );
 
     map.on("load", () => {
-      if (plan.route.status === "verified" && plan.route.geometry) {
-        map.addSource("outing-route", {
-          type: "geojson",
-          data: {
-            type: "Feature",
-            properties: {},
-            geometry: plan.route.geometry as GeoJSON.Geometry,
-          },
-        });
-
-        map.addLayer({
-          id: "outing-route-line",
-          type: "line",
-          source: "outing-route",
-          layout: {
-            "line-join": "round",
-            "line-cap": "round",
-          },
-          paint: {
-            "line-color": "#1265d8",
-            "line-width": 4,
-            "line-dasharray": [2, 1.5],
-          },
-        });
-      }
-
+      addRouteLayers(map, resolvedGeometry);
       if (validPlaces.length > 1) {
         const bounds = new maplibregl.LngLatBounds();
         for (const p of validPlaces) {
           bounds.extend([p.longitude, p.latitude]);
         }
-        map.fitBounds(bounds, { padding: 56, maxZoom: 15, duration: 500 });
+        map.fitBounds(bounds, { padding: 64, maxZoom: 15.5, duration: 500 });
       }
     });
 
     const markerMap = markersRef.current;
     validPlaces.forEach((place, idx) => {
-      // Outer wrapper owned by MapLibre (never mutate its transform!)
       const wrapper = document.createElement("button");
       wrapper.type = "button";
       wrapper.className = "cursor-pointer bg-transparent border-0 p-0";
       wrapper.setAttribute("aria-label", place.name);
 
-      // Inner pill that we safely scale & style on hover/select
       const pill = document.createElement("span");
       pill.textContent = String(idx + 1);
       pill.className =
@@ -145,6 +243,19 @@ export function MapLibreCanvas({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.id]);
+
+  // Switch between Street and Satellite styles without losing route/markers
+  const handleToggleStyle = () => {
+    const map = mapRef.current;
+    const nextMode = mapMode === "street" ? "satellite" : "street";
+    setMapMode(nextMode);
+    if (!map) return;
+
+    map.once("style.load", () => {
+      addRouteLayers(map, resolvedGeometry);
+    });
+    map.setStyle(nextMode === "satellite" ? SATELLITE_STYLE : STREET_STYLE_URL);
+  };
 
   // Sync active/hovered inner pill style, smooth pan & floating marker tooltip position
   useEffect(() => {
@@ -212,37 +323,39 @@ export function MapLibreCanvas({
     <div className="relative h-full min-h-[340px] w-full rounded-[18px] overflow-hidden">
       <div ref={containerRef} className="h-full w-full" />
 
+      {/* Street / Satellite Toggle */}
+      <button
+        type="button"
+        onClick={handleToggleStyle}
+        className="absolute left-14 top-2.5 z-20 inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1.5 text-xs font-semibold text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-surface cursor-pointer"
+      >
+        <Layers className="h-3.5 w-3.5 text-accent" />
+        <span>{mapMode === "street" ? "Satellite" : "Carte"}</span>
+      </button>
+
       {/* Floating Hover Preview Card anchored above the hovered marker */}
       <AnimatePresence>
         {hoveredPlace && hoverPoint && (
           <motion.div
-            key={hoveredPlace.id}
-            initial={{ opacity: 0, filter: "blur(6px)", y: 6, scale: 0.96 }}
-            animate={{ opacity: 1, filter: "blur(0px)", y: 0, scale: 1 }}
-            exit={{ opacity: 0, filter: "blur(4px)", y: 4, scale: 0.96 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, y: 6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 4, scale: 0.96 }}
+            transition={{ duration: 0.16 }}
             style={{
               left: hoverPoint.x,
               top: hoverPoint.y,
             }}
-            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[calc(100%+18px)] w-56 rounded-2xl border border-border bg-background/95 p-3 shadow-xl backdrop-blur-md"
+            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[calc(100%+18px)] w-52 rounded-2xl border border-border bg-background/95 p-2.5 shadow-xl backdrop-blur-md"
           >
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-accent">
-              {hoveredPlace.category}
-            </p>
-            <p className="mt-0.5 truncate text-xs font-bold text-foreground">
+            <p className="truncate text-xs font-bold text-foreground">
               {hoveredPlace.name}
             </p>
-            <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted">
-              {hoveredPlace.description}
+            <p className="truncate text-[11px] text-muted">
+              {hoveredPlace.category}
+              {hoveredPlace.cost.maxCentimes
+                ? ` · ${centimesToMad(hoveredPlace.cost.maxCentimes)} DH`
+                : ""}
             </p>
-            {hoveredPlace.cost.maxCentimes !== null && (
-              <p className="mt-1.5 text-[11px] font-semibold text-foreground">
-                {hoveredPlace.cost.maxCentimes === 0
-                  ? "Gratuit"
-                  : `${centimesToMad(hoveredPlace.cost.maxCentimes)} DH / pers.`}
-              </p>
-            )}
           </motion.div>
         )}
       </AnimatePresence>
