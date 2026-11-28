@@ -1414,7 +1414,21 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
         /\b(excursion|road\s*trip|taghazout|ourika|paradis\s*plage|paradise\s*valley|agafay|imouzzer|outside|hors\s+ville|environs)\b/i.test(
           `${instruction ?? ""} ${preferences.interests.join(" ")}`
         );
-      const maxCityRadiusKm = requestsExcursion ? 38 : 15;
+      const isCoastalOrNatureStop =
+        /\b(plage|beach|corniche|lagune|cap|phare|foret|forêt|parc\s+naturel|mer|ocean|océan)\b/i.test(
+          `${item.name} ${item.category} ${item.searchQueryForAddress}`
+        );
+      const maxCityRadiusKm = requestsExcursion ? 38 : isCoastalOrNatureStop ? 28 : 15;
+
+      const isCoarseLayer = (layer: string | null | undefined): boolean =>
+        layer === "locality" || layer === "region";
+
+      const withCitySuffix = (query: string): string => {
+        const trimmed = query.trim();
+        return normalizeCityName(trimmed).includes(normalizeCityName(cityName))
+          ? trimmed
+          : `${trimmed}, ${cityName}`;
+      };
 
       const tokenizeForGeo = (value: string): string[] =>
         normalizeCityName(value)
@@ -1457,7 +1471,7 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
         else if (c.layer === "address") score += 24;
         else if (c.layer === "street") score += 20;
         else if (c.layer === "neighbourhood" || c.layer === "borough") score += 14;
-        else if (c.layer === "locality" || c.layer === "region") score -= 25;
+        else if (isCoarseLayer(c.layer)) score -= 40;
 
         const candidateText = normalizeCityName(`${c.name} ${c.label}`);
         const matchedTokens = queryTokens.filter((token) =>
@@ -1472,7 +1486,9 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
           score += 8;
         }
 
-        if (cityFocusPoint) {
+        // Only apply gentle distance-from-center tie-breaking when there is no specific venue/token match,
+        // so peripheral POIs like beaches are not outscored by city-center centroids.
+        if (cityFocusPoint && (matchedTokens === 0 || isCoarseLayer(c.layer))) {
           const distFromCenter = distanceKm([c.longitude, c.latitude], cityFocusPoint);
           score -= Math.min(24, distFromCenter * 1.4);
         }
@@ -1497,6 +1513,10 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
         const anchor = focusOverride ?? cityFocusPoint;
         const limitKm = radiusOverrideKm ?? maxCityRadiusKm;
         const filtered = candidates.filter((c) => {
+          // Never place a specific stop pin on a city-level or region-level centroid
+          if (isCoarseLayer(c.layer)) {
+            return false;
+          }
           if (anchor && distanceKm([c.longitude, c.latitude], anchor) > limitKm) {
             return false;
           }
@@ -1519,7 +1539,7 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
           queryTokens.some((token) => bestText.includes(token));
         if (!hasAnyOverlap && best.layer === "venue") {
           const nonVenueFallback = sorted.find(
-            (c) => c.layer !== "venue" && c.layer !== "region"
+            (c) => c.layer !== "venue" && !isCoarseLayer(c.layer)
           );
           return nonVenueFallback ?? best;
         }
@@ -1547,23 +1567,17 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
       };
 
       try {
-        const primaryMatches = await runGeocode(`${item.searchQueryForAddress}, ${cityName}`, 5);
+        const primaryMatches = await runGeocode(withCitySuffix(item.searchQueryForAddress), 5);
         let chosen = pickCandidate(primaryMatches, true);
-        if (!chosen || chosen.layer === "locality" || chosen.layer === "region") {
-          const venueMatches = await runGeocode(`${primaryVenueName}, ${cityName}`, 5);
+        if (!chosen) {
+          const venueMatches = await runGeocode(withCitySuffix(primaryVenueName), 5);
           const venuePick = pickCandidate(venueMatches, true);
-          if (
-            venuePick &&
-            (!chosen ||
-              chosen.layer === "locality" ||
-              chosen.layer === "region" ||
-              scoreCandidate(venuePick) > scoreCandidate(chosen))
-          ) {
+          if (venuePick) {
             chosen = venuePick;
           }
         }
-        // If still only a city-level locality centroid, try geocoding the street/neighborhood segment directly
-        if (!chosen || chosen.layer === "locality" || chosen.layer === "region") {
+        // If still no specific match, try geocoding the street/neighborhood segment directly
+        if (!chosen) {
           const addressParts = item.searchQueryForAddress
             .split(",")
             .map((part) => part.trim())
@@ -1575,9 +1589,9 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
                 normalizeCityName(part) !== "morocco"
             );
           for (const part of addressParts.slice(0, 2)) {
-            const partMatches = await runGeocode(`${part}, ${cityName}`, 4);
+            const partMatches = await runGeocode(withCitySuffix(part), 4);
             const partPick = pickCandidate(partMatches, true);
-            if (partPick && partPick.layer !== "locality" && partPick.layer !== "region") {
+            if (partPick) {
               chosen = partPick;
               break;
             }
@@ -1685,10 +1699,22 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
       if (geocodeCallsUsed >= env.MAX_GEOCODE_CALLS_PER_RUN || signal.aborted) break;
       const stopCandidate = candidate.stops[idx];
       if (!stopCandidate) continue;
+      const isCoastalStop =
+        /\b(plage|beach|corniche|lagune|cap|phare|foret|forêt|parc\s+naturel|mer|ocean|océan)\b/i.test(
+          `${stopCandidate.name} ${stopCandidate.category} ${stopCandidate.searchQueryForAddress}`
+        );
+      if (isCoastalStop && distanceKm([place.longitude, place.latitude], medianPoint) <= 25) {
+        continue;
+      }
       try {
         geocodeCallsUsed += 1;
+        const tightQuery = normalizeCityName(stopCandidate.searchQueryForAddress).includes(
+          normalizeCityName(cityName)
+        )
+          ? stopCandidate.searchQueryForAddress
+          : `${stopCandidate.searchQueryForAddress}, ${cityName}`;
         const tightMatches = await geocodeMorocco({
-          text: `${stopCandidate.searchQueryForAddress}, ${cityName}`,
+          text: tightQuery,
           size: 4,
           focusPoint: medianPoint,
           boundaryRadiusKm: 6,
@@ -1698,7 +1724,10 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
           ]),
         });
         const closer = tightMatches.find(
-          (c) => distanceKm([c.longitude, c.latitude], medianPoint) <= 6
+          (c) =>
+            c.layer !== "locality" &&
+            c.layer !== "region" &&
+            distanceKm([c.longitude, c.latitude], medianPoint) <= 6
         );
         if (closer) {
           place.latitude = closer.latitude;

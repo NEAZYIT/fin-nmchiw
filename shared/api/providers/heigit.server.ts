@@ -38,8 +38,14 @@ function mapNominatimLayer(item: {
     cls === "leisure" ||
     cls === "shop" ||
     cls === "historic" ||
+    cls === "natural" ||
     type === "beach" ||
+    type === "bay" ||
+    type === "coastline" ||
     type === "marina" ||
+    type === "park" ||
+    type === "garden" ||
+    type === "recreation_ground" ||
     type === "attraction" ||
     type === "cafe" ||
     type === "restaurant"
