@@ -160,7 +160,9 @@ function addRouteLayers(
   geometry: GeoJSON.Geometry | null,
   routeMode: Plan["route"]["mode"] = null
 ) {
-  const dashArray = routeMode === "foot-walking" ? [1.4, 1.8] : undefined;
+  // Always render a vivid, crisp dotted path ("• • • •") with round dots rather than a solid line
+  const dashArray: [number, number] =
+    routeMode === "driving-car" ? [0.45, 1.9] : [0.35, 1.75];
   const featureData: GeoJSON.GeoJSON = geometry
     ? { type: "Feature", properties: {}, geometry }
     : { type: "FeatureCollection", features: [] };
@@ -180,6 +182,7 @@ function addRouteLayers(
     data: featureData,
   });
 
+  // Subtle translucent white halo beneath the dots so dots pop clearly on both Satellite and Street maps
   map.addLayer({
     id: "outing-route-casing",
     type: "line",
@@ -188,7 +191,7 @@ function addRouteLayers(
     paint: {
       "line-color": OUTING_CONFIG.map.colors.routeCasing,
       "line-width": 7,
-      "line-opacity": 0.9,
+      "line-opacity": 0.42,
     },
   });
 
@@ -199,8 +202,9 @@ function addRouteLayers(
     layout: { "line-join": "round", "line-cap": "round" },
     paint: {
       "line-color": OUTING_CONFIG.map.colors.routeLine,
-      "line-width": 4,
-      ...(dashArray ? { "line-dasharray": dashArray } : {}),
+      "line-width": 5,
+      "line-opacity": 0.96,
+      "line-dasharray": dashArray,
     },
   });
 }
@@ -489,7 +493,7 @@ export function MapLibreCanvas({
     const coordsSignature = orderedStops
       .map(
         (s) =>
-          `${s.place.id}#${s.stopNumber}:${s.displayLongitude.toFixed(4)},${s.displayLatitude.toFixed(4)}`
+          `${s.place.id}#${s.stopNumber}:${s.place.name}:${s.displayLongitude.toFixed(4)},${s.displayLatitude.toFixed(4)}`
       )
       .join("|");
 
@@ -573,52 +577,69 @@ export function MapLibreCanvas({
     resolveMarkerPixelOffsets(map, Array.from(markerMap.values()));
   }, [orderedStops, cityCenter, mapReady]);
 
-  // Smoothly animate route line drawing (or clear stale route) when resolvedGeometry or route.mode updates
+  // Smoothly animate dotted route line drawing (or clear stale route) when resolvedGeometry or route.mode updates
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !map.isStyleLoaded()) return;
+    if (!map || !mapReady) return;
 
-    if (!resolvedGeometry) {
-      addRouteLayers(map, null, plan.route.mode);
-      return;
-    }
-
-    const routeKey = `${plan.route.mode ?? "unknown"}:${JSON.stringify(resolvedGeometry)}`;
-    const shouldAnimate =
-      lastRouteKeyRef.current !== "" &&
-      lastRouteKeyRef.current !== routeKey &&
-      resolvedGeometry.type === "LineString" &&
-      Array.isArray(resolvedGeometry.coordinates) &&
-      resolvedGeometry.coordinates.length >= 2 &&
-      typeof window !== "undefined" &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    lastRouteKeyRef.current = routeKey;
-
-    if (!shouldAnimate) {
-      addRouteLayers(map, resolvedGeometry, plan.route.mode);
-      return;
-    }
-
-    const fullCoords = (resolvedGeometry as GeoJSON.LineString).coordinates as [
-      number,
-      number,
-    ][];
-    const durationMs = OUTING_CONFIG.map.routeDrawDurationMs;
-    const startTime = performance.now();
     let rafId = 0;
+    let cancelled = false;
 
-    const step = (now: number) => {
-      const elapsed = now - startTime;
-      const t = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - t, 3);
-      addRouteLayers(map, buildPartialLineString(fullCoords, eased), plan.route.mode);
-      if (t < 1) {
-        rafId = window.requestAnimationFrame(step);
+    const applyRoute = () => {
+      if (cancelled) return;
+      if (!resolvedGeometry) {
+        addRouteLayers(map, null, plan.route.mode);
+        return;
       }
+
+      const routeKey = `${plan.route.mode ?? "unknown"}:${JSON.stringify(resolvedGeometry)}`;
+      const shouldAnimate =
+        lastRouteKeyRef.current !== "" &&
+        lastRouteKeyRef.current !== routeKey &&
+        resolvedGeometry.type === "LineString" &&
+        Array.isArray(resolvedGeometry.coordinates) &&
+        resolvedGeometry.coordinates.length >= 2 &&
+        typeof window !== "undefined" &&
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      lastRouteKeyRef.current = routeKey;
+
+      if (!shouldAnimate) {
+        addRouteLayers(map, resolvedGeometry, plan.route.mode);
+        return;
+      }
+
+      const fullCoords = (resolvedGeometry as GeoJSON.LineString).coordinates as [
+        number,
+        number,
+      ][];
+      const durationMs = OUTING_CONFIG.map.routeDrawDurationMs;
+      const startTime = performance.now();
+
+      const step = (now: number) => {
+        if (cancelled) return;
+        const elapsed = now - startTime;
+        const t = Math.min(1, elapsed / durationMs);
+        const eased = 1 - Math.pow(1 - t, 3);
+        addRouteLayers(map, buildPartialLineString(fullCoords, eased), plan.route.mode);
+        if (t < 1) {
+          rafId = window.requestAnimationFrame(step);
+        }
+      };
+
+      rafId = window.requestAnimationFrame(step);
     };
 
-    rafId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(rafId);
+    if (map.isStyleLoaded()) {
+      applyRoute();
+    } else {
+      map.once("idle", applyRoute);
+    }
+
+    return () => {
+      cancelled = true;
+      map.off("idle", applyRoute);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, [mapReady, plan.route.mode, resolvedGeometry]);
 
   // Switch between Street and Satellite styles without losing route/markers

@@ -118,6 +118,21 @@ export function PlaceDetailSheet({
     >
       {place && (
         <div dir={dict.dir}>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="inline-flex items-center rounded-full bg-selected px-3 py-1 text-xs font-semibold text-accent">
+              {place.category}
+            </span>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={locale === "darija" ? "سد" : "Fermer"}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
           <PhotoCarousel
             key={place.id}
             photos={carouselPhotos}
@@ -131,25 +146,9 @@ export function PlaceDetailSheet({
             className="mb-4"
           />
 
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <span className="inline-flex items-center rounded-full bg-selected px-3 py-1 text-xs font-semibold text-accent">
-                {place.category}
-              </span>
-              <h2 className="mt-2 text-[24px] leading-tight font-bold tracking-tight text-foreground">
-                {place.name}
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={locale === "darija" ? "سد" : "Fermer"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          <h2 className="text-[24px] leading-tight font-bold tracking-tight text-foreground">
+            {place.name}
+          </h2>
 
           <p className="mt-3 text-[15px] leading-relaxed text-muted">
             {place.description}

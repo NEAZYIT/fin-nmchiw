@@ -150,6 +150,7 @@ const CandidateItinerarySchema = z.object({
 
 interface RunOptions {
   runId: string;
+  runStartedAt?: number;
   mode: "generate" | "revise";
   repairHint?: string;
   repairSources?: Source[];
@@ -354,6 +355,24 @@ function buildPlaceMetaNote(
   return parts.join(" · ");
 }
 
+function sanitizeCandidateRouteNote(
+  candidateNote: string | null | undefined,
+  nextRoute: Plan["route"]
+): string | null {
+  const trimmed = candidateNote?.trim();
+  if (!trimmed) return null;
+  if (
+    nextRoute.status === "verified" &&
+    nextRoute.mode === "driving-car" &&
+    /\b(pi[eé]ton(?:ne)?|walkable|[àa]\s+pied|walking\s+only|sans\s+voiture|بلا\s+طوموبيل|على\s+الرجلين)\b/i.test(
+      trimmed
+    )
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 function buildRouteImpactNote(params: {
   replyLanguage: ReplyLanguage;
   currentPlan?: Plan | null;
@@ -362,6 +381,7 @@ function buildRouteImpactNote(params: {
   isSwap: boolean;
 }): string | null {
   const { replyLanguage, currentPlan, nextRoute, candidateNote, isSwap } = params;
+  const safeCandidateNote = sanitizeCandidateRouteNote(candidateNote, nextRoute);
 
   if (
     currentPlan &&
@@ -376,7 +396,7 @@ function buildRouteImpactNote(params: {
     const modeChanged = currentPlan.route.mode !== nextRoute.mode;
 
     if (diff === 0 && !isSwap && !modeChanged) {
-      return candidateNote?.trim() || null;
+      return safeCandidateNote;
     }
 
     const absDiff = Math.abs(diff);
@@ -424,7 +444,7 @@ function buildRouteImpactNote(params: {
     }
   }
 
-  return candidateNote?.trim() || null;
+  return safeCandidateNote;
 }
 
 function buildLocalizedWarnings(params: {
@@ -524,13 +544,14 @@ export async function runOutingOrchestrator(options: RunOptions): Promise<void> 
       ? { ...initialPreferences, budgetPerPersonCentimes: budgetOverrideCentimes }
       : initialPreferences;
 
+  const runStartedAt = options.runStartedAt ?? Date.now();
   const env = getServerEnv();
   const fallbackModel = env.GEMINI_FALLBACK_MODEL;
   const researchThinkingOptions = (modelId: string) => ({
     google: {
       thinkingConfig: modelId.startsWith("gemini-3")
-        ? { thinkingLevel: "medium" }
-        : { thinkingBudget: 2048 },
+        ? { thinkingLevel: "low" }
+        : { thinkingBudget: 512 },
     },
   });
   const fastThinkingOptions = (modelId: string) => ({
@@ -794,13 +815,18 @@ Action & OpenUI Registry Rules:
   * Full new plan or major revision: ["PlaceCard", "PhotoCarousel", "BudgetSummary", "RouteSummary", "SourceGroup", "ActionChips"] in your chosen order (placing PhotoCarousel right after the PlaceCard timeline and before BudgetSummary/RouteSummary/SourceGroup).
 - Always populate 2 to 4 contextual suggestedActions in replyLanguage suited to the current plan, city, budget, and duration when ActionChips is included (never invent fixed generic amounts unrelated to the plan).
 - Use the latest instruction, earlier messages and session notes to resolve references and carry forward confirmed preferences. If asked what you remember, repeat the specific relevant preferences in replyLanguage instead of simply confirming that they were saved. Latest explicit user statements supersede older context. Previous assistant text is context, not a source of user preferences or verified facts. If the user asks you to forget a note, remove it and ignore the old instruction in the attached history. Never store credentials or other sensitive data in the session notes.
-- Research deeply and verify every venue before choosing stops! Do NOT rush or stop after 1–2 generic searches when planning or revising stops:
-  * Run thorough search_web queries across interests and for each chosen venue (e.g. "<place name> <city> horaires tarif menu adresse") AND call fetch_page on promising official/menu/guide pages so prices in MAD, opening hours, street addresses, and descriptions are grounded in real web evidence.
+- Research thoroughly and in parallel to verify every venue before choosing stops:
+  * Run 4 to 7 focused search_web queries — batch multiple search_web calls IN PARALLEL in the same step (e.g. one per interest/category plus venue-specific queries for hours, menu prices in MAD, and exact street addresses in ${cityName}) and call fetch_page on 1-2 key official/menu/guide pages so every stop is grounded in real web evidence and rich sources.
+  * For outings of 3 hours or more (such as 4h), ALWAYS plan 3 to 4 well-paced, distinct stops (never just 2 stops for a 4h outing!).
   * Ensure every place's verified opening hours are actually OPEN during its scheduled startsAt-endsAt window (never schedule a daytime museum at 21:00 if it closes at 18:00!).
-  * Include each venue's dedicated official page, menu, or place-specific listing in sourceUrls (not only generic "Top 10" articles) so place details and verified photos match accurately.
-- Never invent hours, fares or URLs. For a new or changed stop, provide detailed descriptions, addresses, openingHours when known, and exact sourceUrls that support that stop. The budget covers stops and inter-stop transport (0 DH / free is valid!).
-- Plan a **logical geographical sequence (trajet)**: order stops chronologically along a coherent corridor or nearby cluster in the city so the route flows naturally without zig-zagging back and forth across town, verify travel time between stops, and leave unknown transport cost null.
-- Style summary naturally with crisp **bold** highlights for place names, key prices, and practical highlights (avoid walls of plain text and avoid dumping raw debug fields).
+  * Include each venue's dedicated official page, menu, or place-specific listing in sourceUrls (2-3 URLs per stop when available, not only generic "Top 10" articles) so place details and verified photos match accurately.
+- Never invent hours, fares or URLs. For a new or changed stop, provide detailed descriptions, exact street/neighborhood addresses in searchQueryForAddress, openingHours when known, and exact sourceUrls that support that stop. The budget covers stops and inter-stop transport (0 DH / free is valid!).
+- STRICT Venue Naming & Geographic Proximity Rules (CRITICAL):
+  * Each stop MUST be ONE single, real, geocodable venue or landmark (e.g. "Café Oliveri", "Restaurant Pure Passion", "Promenade de la Corniche d'Agadir") — NEVER invent compound names combining two things like "Oliveri & Boutiques de la Corniche".
+  * Always include a real street or neighborhood name inside ${cityName} in searchQueryForAddress (e.g. "Boulevard du 20 Août, Secteur Balnéaire, Agadir").
+  * Keep ALL stops geographically close and within easy reach of each other in the SAME neighborhood or adjacent district of ${cityName} (ideally 0.3 to 3 km apart for a walkable outing, and NEVER more than 8 km apart total). NEVER mix a downtown/Corniche spot with a venue 20–30 km outside town (such as Paradis Plage or Taghazout when planning an Agadir city outing) unless the user explicitly requested a road trip or out-of-town excursion!
+  * If the user asks for something ambiguous or potentially far from the current outing area (e.g. asking for a beach/mountain spot far from the city center without saying whether they have a car), you may use action "answer" with 1-2 short, helpful clarifying questions (e.g. asking their preferred neighborhood or walking vs. car/taxi) before replanning.
+- Style summary naturally with crisp **bold** highlights for place names, key prices, and practical highlights (avoid walls of plain text and avoid dumping raw debug fields). Do not claim a route is "entièrement piéton" unless every stop is genuinely within walking distance (< 2 km apart).
 - For revisions, preserve the city, people and constraints the user did not ask to change.`;
 
   const userPrompt = revision
@@ -841,7 +867,7 @@ Latest user message (THIS determines replyLanguage): ${JSON.stringify(instructio
             maxRetries: 0,
             abortSignal: signal,
             system:
-              "Restate the supplied answer naturally and conversationally in the specified language and script. Keep every concrete preference and constraint named in the answer. Format naturally with clean Markdown — use **bold** on key venue names, highlights, timings, or prices (and concise bullet points when helpful for comparing options) — while NEVER outputting raw debug fields, key-value metadata ('Validated itinerary details'), or internal tokens like 'driving-car', 'foot-walking', 'transportKnown', or 'routeMode'. For Moroccan Darija keep idiomatic Moroccan wording and the selected script.",
+              "Restate the supplied answer naturally and conversationally in the specified language and script. Keep every concrete preference and constraint named in the answer. CRITICAL: If the 'Additional context' provides verified route distance, travel mode (walking vs. car/taxi), or warnings, ensure your text is 100% consistent with those verified facts — NEVER say the outing is 'entièrement piéton' or 'walkable' if the verified route mode is car/taxi! Format naturally with clean Markdown — use **bold** on key venue names, highlights, timings, or prices (and concise bullet points when helpful for comparing options) — while NEVER outputting raw debug fields, key-value metadata ('Validated itinerary details'), or internal tokens like 'driving-car', 'foot-walking', 'transportKnown', or 'routeMode'. For Moroccan Darija keep idiomatic Moroccan wording and the selected script.",
             prompt: notesText
               ? `Target language/script: ${replyLanguageLabel}\n\nAnswer to stream:\n${summary}\n\nAdditional context to weave naturally if relevant:\n${notesText}`
               : `Target language/script: ${replyLanguageLabel}\n\nAnswer to stream:\n${summary}`,
@@ -867,8 +893,8 @@ Latest user message (THIS determines replyLanguage): ${JSON.stringify(instructio
   };
 
   const maxSteps = options.repairHint
-    ? 5
-    : Math.max(env.MAX_AGENT_STEPS, OUTING_CONFIG.limits.maxAgentSteps);
+    ? 4
+    : Math.min(env.MAX_AGENT_STEPS, OUTING_CONFIG.limits.maxAgentSteps);
   const aiResult = await runWithModelFallback(
     async (modelId) =>
       generateText({
@@ -889,7 +915,8 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
         tools: discoveryTools,
         providerOptions: researchThinkingOptions(modelId),
         prepareStep: ({ stepNumber }) =>
-          stepNumber >= maxSteps - 1
+          stepNumber >= maxSteps - 1 ||
+          Date.now() - runStartedAt >= OUTING_CONFIG.limits.discoverySoftDeadlineMs
             ? { activeTools: [], toolChoice: "none" }
             : {},
         output: Output.object({ schema: CandidateItinerarySchema }),
@@ -1321,7 +1348,7 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
       claimedExistingPlaceIds.add(placeId);
       changedPlaceIds.push(placeId);
 
-      // Kick off image resolution in the background (with targeted venue fallback if initial sources lack photos)
+      // Kick off image resolution in the background (with targeted venue fallback if initial sources yield < 2 photos)
       const resolveStopImages = async (): Promise<ResolvedPlaceImagePayload> => {
         const initial = await resolvePlaceImage({
           name: item.name,
@@ -1329,14 +1356,14 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
           sourceUrls: item.sourceUrls,
           signal: imageAbortController.signal,
         });
-        if (initial.images.length > 0 || imageAbortController.signal.aborted) {
+        if (initial.images.length >= 2 || imageAbortController.signal.aborted) {
           return initial as ResolvedPlaceImagePayload;
         }
         try {
           const venueResults = await searchTinyFish({
             query: `${item.name} ${cityName}`,
             location: "MA",
-            limit: 4,
+            limit: 5,
             signal: imageAbortController.signal,
           });
           const extraUrls = venueResults
@@ -1349,10 +1376,23 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
               sourceUrls: extraUrls,
               signal: imageAbortController.signal,
             });
-            return retry as ResolvedPlaceImagePayload;
+            const merged = [...initial.images];
+            const seen = new Set(merged.map((m) => m.url));
+            for (const img of retry.images) {
+              if (!seen.has(img.url)) {
+                seen.add(img.url);
+                merged.push(img);
+              }
+            }
+            return {
+              imageUrl: merged[0]?.url ?? initial.imageUrl ?? retry.imageUrl,
+              attribution:
+                merged[0]?.attribution ?? initial.attribution ?? retry.attribution,
+              images: merged.slice(0, OUTING_CONFIG.images.maxPerPlace),
+            };
           }
         } catch {
-          // Keep placeholder if no verified venue photo exists
+          // Keep existing images if extra venue search fails
         }
         return initial as ResolvedPlaceImagePayload;
       };
@@ -1370,12 +1410,94 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
       let lon: number | null = null;
       let address: string | null = `${cityName}, Maroc`;
 
+      const requestsExcursion =
+        /\b(excursion|road\s*trip|taghazout|ourika|paradis\s*plage|paradise\s*valley|agafay|imouzzer|outside|hors\s+ville|environs)\b/i.test(
+          `${instruction ?? ""} ${preferences.interests.join(" ")}`
+        );
+      const maxCityRadiusKm = requestsExcursion ? 38 : 15;
+
+      const tokenizeForGeo = (value: string): string[] =>
+        normalizeCityName(value)
+          .split(/\s+/)
+          .filter(
+            (token) =>
+              token.length >= 3 &&
+              ![
+                "maroc",
+                "morocco",
+                "rue",
+                "avenue",
+                "boulevard",
+                "place",
+                "cafe",
+                "restaurant",
+                "hotel",
+                "les",
+                "des",
+                "pour",
+                "avec",
+                "dans",
+                "sur",
+              ].includes(token)
+          );
+
+      const queryTokens = Array.from(
+        new Set([
+          ...tokenizeForGeo(item.name),
+          ...tokenizeForGeo(item.searchQueryForAddress),
+        ])
+      );
+      const primaryVenueName = item.name.split(/\s*(?:&|\/|\||—|–|\+)\s*/)[0]?.trim() || item.name;
+
+      const scoreCandidate = (
+        c: Awaited<ReturnType<typeof geocodeMorocco>>[number]
+      ): number => {
+        let score = 0;
+        if (c.layer === "venue") score += 30;
+        else if (c.layer === "address") score += 24;
+        else if (c.layer === "street") score += 20;
+        else if (c.layer === "neighbourhood" || c.layer === "borough") score += 14;
+        else if (c.layer === "locality" || c.layer === "region") score -= 25;
+
+        const candidateText = normalizeCityName(`${c.name} ${c.label}`);
+        const matchedTokens = queryTokens.filter((token) =>
+          candidateText.includes(token)
+        ).length;
+        score += matchedTokens * 18;
+
+        const normalizedCity = normalizeCityName(cityName);
+        if (c.locality && normalizeCityName(c.locality).includes(normalizedCity)) {
+          score += 12;
+        } else if (candidateText.includes(normalizedCity)) {
+          score += 8;
+        }
+
+        if (cityFocusPoint) {
+          const distFromCenter = distanceKm([c.longitude, c.latitude], cityFocusPoint);
+          score -= Math.min(24, distFromCenter * 1.4);
+        }
+
+        if (usedCoords.length > 0) {
+          const minDistToExisting = Math.min(
+            ...usedCoords.map((u) => distanceKm([c.longitude, c.latitude], u))
+          );
+          if (minDistToExisting <= 4) score += 10;
+          else if (minDistToExisting > 10) score -= minDistToExisting * 1.8;
+        }
+
+        return score;
+      };
+
       const pickCandidate = (
         candidates: Awaited<ReturnType<typeof geocodeMorocco>>,
-        avoidDuplicates: boolean
+        avoidDuplicates: boolean,
+        focusOverride?: [number, number],
+        radiusOverrideKm?: number
       ) => {
+        const anchor = focusOverride ?? cityFocusPoint;
+        const limitKm = radiusOverrideKm ?? maxCityRadiusKm;
         const filtered = candidates.filter((c) => {
-          if (cityFocusPoint && distanceKm([c.longitude, c.latitude], cityFocusPoint) > 40) {
+          if (anchor && distanceKm([c.longitude, c.latitude], anchor) > limitKm) {
             return false;
           }
           if (
@@ -1386,18 +1508,37 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
           }
           return true;
         });
-        const specific = filtered.find((c) => c.layer !== "locality" && c.layer !== "region");
-        return specific ?? filtered[0] ?? null;
+        if (filtered.length === 0) return null;
+        const sorted = [...filtered].sort((a, b) => scoreCandidate(b) - scoreCandidate(a));
+        const best = sorted[0];
+        if (!best) return null;
+        // Reject completely unrelated venues (0 token overlap & not in target city locality)
+        const bestText = normalizeCityName(`${best.name} ${best.label}`);
+        const hasAnyOverlap =
+          queryTokens.length === 0 ||
+          queryTokens.some((token) => bestText.includes(token));
+        if (!hasAnyOverlap && best.layer === "venue") {
+          const nonVenueFallback = sorted.find(
+            (c) => c.layer !== "venue" && c.layer !== "region"
+          );
+          return nonVenueFallback ?? best;
+        }
+        return best;
       };
 
-      const runGeocode = async (queryText: string, size: number) => {
+      const runGeocode = async (
+        queryText: string,
+        size: number,
+        focusOverride?: [number, number],
+        radiusOverrideKm?: number
+      ) => {
         if (geocodeCallsUsed >= env.MAX_GEOCODE_CALLS_PER_RUN) return [];
         geocodeCallsUsed += 1;
         return geocodeMorocco({
           text: queryText,
           size,
-          focusPoint: cityFocusPoint,
-          boundaryRadiusKm: 40,
+          focusPoint: focusOverride ?? cityFocusPoint,
+          boundaryRadiusKm: radiusOverrideKm ?? maxCityRadiusKm,
           signal: AbortSignal.any([
             signal,
             AbortSignal.timeout(OUTING_CONFIG.timeouts.geocodeMs),
@@ -1406,13 +1547,40 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
       };
 
       try {
-        const primaryMatches = await runGeocode(`${item.searchQueryForAddress}, ${cityName}`, 4);
+        const primaryMatches = await runGeocode(`${item.searchQueryForAddress}, ${cityName}`, 5);
         let chosen = pickCandidate(primaryMatches, true);
         if (!chosen || chosen.layer === "locality" || chosen.layer === "region") {
-          const venueMatches = await runGeocode(`${item.name}, ${cityName}`, 5);
+          const venueMatches = await runGeocode(`${primaryVenueName}, ${cityName}`, 5);
           const venuePick = pickCandidate(venueMatches, true);
-          if (venuePick && (venuePick.layer !== "locality" || !chosen)) {
+          if (
+            venuePick &&
+            (!chosen ||
+              chosen.layer === "locality" ||
+              chosen.layer === "region" ||
+              scoreCandidate(venuePick) > scoreCandidate(chosen))
+          ) {
             chosen = venuePick;
+          }
+        }
+        // If still only a city-level locality centroid, try geocoding the street/neighborhood segment directly
+        if (!chosen || chosen.layer === "locality" || chosen.layer === "region") {
+          const addressParts = item.searchQueryForAddress
+            .split(",")
+            .map((part) => part.trim())
+            .filter(
+              (part) =>
+                part.length >= 3 &&
+                normalizeCityName(part) !== normalizeCityName(cityName) &&
+                normalizeCityName(part) !== "maroc" &&
+                normalizeCityName(part) !== "morocco"
+            );
+          for (const part of addressParts.slice(0, 2)) {
+            const partMatches = await runGeocode(`${part}, ${cityName}`, 4);
+            const partPick = pickCandidate(partMatches, true);
+            if (partPick && partPick.layer !== "locality" && partPick.layer !== "region") {
+              chosen = partPick;
+              break;
+            }
           }
         }
         if (!chosen) {
@@ -1492,6 +1660,56 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
 
   const places = resolved.map(({ place }) => place);
   const stops = resolved.map(({ stop }) => stop);
+
+  // Post-geocoding proximity guard: if a stop is an extreme outlier (> 10 km from the other stops' centroid)
+  // on a non-excursion outing, re-geocode tightly around the cluster centroid.
+  const requestsExcursionOverall =
+    /\b(excursion|road\s*trip|taghazout|ourika|paradis\s*plage|paradise\s*valley|agafay|imouzzer|outside|hors\s+ville|environs)\b/i.test(
+      `${instruction ?? ""} ${preferences.interests.join(" ")}`
+    );
+  const geocodedPlaces = places.filter(
+    (p): p is Place & { latitude: number; longitude: number } =>
+      p.latitude !== null && p.longitude !== null
+  );
+  if (!requestsExcursionOverall && geocodedPlaces.length >= 2) {
+    const lons = geocodedPlaces.map((p) => p.longitude).sort((a, b) => a - b);
+    const lats = geocodedPlaces.map((p) => p.latitude).sort((a, b) => a - b);
+    const medianPoint: [number, number] = [
+      lons[Math.floor(lons.length / 2)],
+      lats[Math.floor(lats.length / 2)],
+    ];
+    for (let idx = 0; idx < places.length; idx += 1) {
+      const place = places[idx];
+      if (place.latitude === null || place.longitude === null) continue;
+      if (distanceKm([place.longitude, place.latitude], medianPoint) <= 10) continue;
+      if (geocodeCallsUsed >= env.MAX_GEOCODE_CALLS_PER_RUN || signal.aborted) break;
+      const stopCandidate = candidate.stops[idx];
+      if (!stopCandidate) continue;
+      try {
+        geocodeCallsUsed += 1;
+        const tightMatches = await geocodeMorocco({
+          text: `${stopCandidate.searchQueryForAddress}, ${cityName}`,
+          size: 4,
+          focusPoint: medianPoint,
+          boundaryRadiusKm: 6,
+          signal: AbortSignal.any([
+            signal,
+            AbortSignal.timeout(OUTING_CONFIG.timeouts.geocodeMs),
+          ]),
+        });
+        const closer = tightMatches.find(
+          (c) => distanceKm([c.longitude, c.latitude], medianPoint) <= 6
+        );
+        if (closer) {
+          place.latitude = closer.latitude;
+          place.longitude = closer.longitude;
+          place.address = closer.label;
+        }
+      } catch {
+        // Keep existing coordinates if tight re-geocode fails
+      }
+    }
+  }
 
   const cleanupImageBatch = () => {
     clearTimeout(imageTimeoutId);
@@ -1677,10 +1895,17 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
   const exceedsBudget = maxPerPersonCentimes > preferences.budgetPerPersonCentimes;
   const travelHigh = !walks;
 
+  const excessiveDistance =
+    !requestsExcursionOverall &&
+    route.status === "verified" &&
+    route.distanceMeters !== null &&
+    route.distanceMeters > 18000;
+
   if (
     !options.repairHint &&
     !signal.aborted &&
-    (exceedsBudget || impossibleSchedule)
+    Date.now() - runStartedAt < OUTING_CONFIG.limits.repairSoftDeadlineMs &&
+    (exceedsBudget || impossibleSchedule || excessiveDistance)
   ) {
     emit({
       type: "task.started",
@@ -1694,12 +1919,15 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
     cleanupImageBatch();
     return runOutingOrchestrator({
       ...options,
+      runStartedAt,
       repairSources: sourcesList,
       repairHint: `Revise your earlier proposal. Avoid this combination: ${places
         .map((p) => p.name)
         .join(
           ", "
-        )}. It cost up to ${maxPerPersonCentimes / 100} MAD/person or required too much travel. Find a different, cheaper combination near one landmark, prioritize walking and free activities, and include transfer time in the schedule.`,
+        )}. It cost up to ${maxPerPersonCentimes / 100} MAD/person or spanned too far (${
+        route.distanceMeters ? `${(route.distanceMeters / 1000).toFixed(1)} km` : "too much travel"
+      }). Pick a tight, walkable cluster of venues in the same neighborhood of ${cityName} (all within 2–3 km of each other), prioritize free/affordable activities, and include transfer time in the schedule.`,
     });
   }
   if (options.repairHint) {

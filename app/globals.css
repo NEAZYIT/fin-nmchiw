@@ -252,7 +252,7 @@ body::-webkit-scrollbar,
   position: absolute;
   inset-inline: 0;
   inset-block-start: 100%;
-  block-size: clamp(2.25rem, 7dvh, 4rem);
+  block-size: clamp(1.25rem, 3.2dvh, 2rem);
   pointer-events: none;
   opacity: 0;
   transition: opacity 160ms ease-out;
@@ -262,7 +262,7 @@ body::-webkit-scrollbar,
   --edge-direction: to top;
   inset-block-start: auto;
   inset-block-end: 100%;
-  block-size: clamp(1.5rem, 4dvh, 2.5rem);
+  block-size: clamp(1.1rem, 2.8dvh, 1.75rem);
 }
 
 .outing-chat-edge[data-visible="true"] {
@@ -283,13 +283,13 @@ body::-webkit-scrollbar,
 }
 
 .outing-chat-edge::before {
-  backdrop-filter: blur(4px);
-  mask-image: linear-gradient(var(--edge-direction), black 12%, transparent 93%), var(--edge-sides);
+  backdrop-filter: blur(2px);
+  mask-image: linear-gradient(var(--edge-direction), black 10%, transparent 85%), var(--edge-sides);
 }
 
 .outing-chat-edge::after {
-  backdrop-filter: blur(16px);
-  mask-image: linear-gradient(var(--edge-direction), black, transparent 62%), var(--edge-sides);
+  backdrop-filter: blur(4px);
+  mask-image: linear-gradient(var(--edge-direction), black, transparent 48%), var(--edge-sides);
 }
 
 .outing-chat-edge-tint {

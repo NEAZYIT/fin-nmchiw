@@ -351,7 +351,8 @@ export function WorkspaceView() {
             if (result?.plan) {
               setPlan(result.plan);
               const validIds = new Set(result.plan.places.map((p) => p.id));
-              if (selectedPlaceId && !validIds.has(selectedPlaceId)) {
+              const currentSelected = useOutingStore.getState().selectedPlaceId;
+              if (currentSelected && !validIds.has(currentSelected)) {
                 setSelectedPlaceId(null);
               }
             }
@@ -361,7 +362,8 @@ export function WorkspaceView() {
             isTextDone = true;
             setPlan(result.plan);
             const validIds = new Set(result.plan.places.map((p) => p.id));
-            if (selectedPlaceId && !validIds.has(selectedPlaceId)) {
+            const currentSelected = useOutingStore.getState().selectedPlaceId;
+            if (currentSelected && !validIds.has(currentSelected)) {
               setSelectedPlaceId(null);
             }
             updateMessage(id, {

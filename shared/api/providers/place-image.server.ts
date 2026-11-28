@@ -34,10 +34,37 @@ const BLOCKED_HOST_SUFFIXES = [
   ".home",
 ];
 
+const BLOCKED_IMAGE_HOSTS = [
+  "kupi.com",
+  "shutterstock.com",
+  "istockphoto.com",
+  "gettyimages.com",
+  "alamy.com",
+  "dreamstime.com",
+  "123rf.com",
+  "depositphotos.com",
+  "vecteezy.com",
+  "freepik.com",
+  "stockcake.com",
+  "canva.com",
+  "pinterest.com",
+  "facebook.com",
+  "fbcdn.net",
+  "fbsbx.com",
+  "instagram.com",
+  "tiktok.com",
+  "twitter.com",
+  "x.com",
+  "linkedin.com",
+  "craiyon.com",
+  "lexica.art",
+  "midjourney.com",
+];
+
 const BLOCKED_FILE_EXT_PATTERN = /\.(svg|ico|pdf|webm|ogv|ogg|mp4|tif|tiff|djvu)(?:$|\?)/i;
 
 const NON_PHOTO_URL_OR_ALT_PATTERN =
-  /(?:^|[\s\/._-])(logo|logos|favicon|apple-touch-icon|avatar|default-avatar|icon|icons|banner|flag|flags|map|maps|coat_of_arms|coat-of-arms|locator_map|location_map|blank_map|emblem|seal_of|placeholder|default|sprite|spacer|pixel|tracking|badge|1x1|banknote|banknotes|billet|billets|currency|monnaie|dirham|dirhams|coin|coins|stamp|stamps|passport)(?:$|[\s\/._-])/i;
+  /(?:^|[\s\/._-])(logo|logos|favicon|apple-touch-icon|avatar|default-avatar|icon|icons|banner|flag|flags|map|maps|coat_of_arms|coat-of-arms|locator_map|location_map|blank_map|emblem|seal_of|placeholder|default|sprite|spacer|pixel|tracking|badge|1x1|banknote|banknotes|billet|billets|currency|monnaie|dirham|dirhams|coin|coins|stamp|stamps|passport|watermark|shutterstock|istock|getty|alamy|dreamstime|freepik|vecteezy|kupi|ai-generated|aigenerated|selfie|headshot|profile-pic|user-avatar)(?:$|[\s\/._-])/i;
 
 const WIKIMEDIA_NON_PHOTO_PATTERN =
   /(flag_of_|coat_of_arms|map_of_|locator_map|location_map|emblem_of_|seal_of_|blank_map|diagram|silhouette|schematic|blason|armoiries|drapeau|banknote|bank_note|dirham|currency|coin|stamp|timbre|billet_de)/i;
@@ -246,9 +273,12 @@ function hasRejectedPattern(
 
 function getPlaceMatchTokens(placeName: string, city: string): string[] {
   const citySet = new Set(expandCityTokens(city));
-  const rawTokens = tokenizeMeaningful(placeName);
+  const primarySegment = placeName.split(/\s*(?:&|\/|\||—|–|\+)\s*/)[0]?.trim() || placeName;
+  const rawTokens = tokenizeMeaningful(primarySegment);
   const distinctive = rawTokens.filter((token) => !citySet.has(token));
-  return distinctive.length > 0 ? distinctive : rawTokens;
+  if (distinctive.length > 0) return distinctive;
+  const fullTokens = tokenizeMeaningful(placeName).filter((token) => !citySet.has(token));
+  return fullTokens.length > 0 ? fullTokens : rawTokens;
 }
 
 function hasStrongTokenMatch(
@@ -438,6 +468,14 @@ function isValidPlaceImageUrl(
     if (!isSafePublicHttpsUrl(resolved)) return null;
 
     const parsed = new URL(resolved);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      BLOCKED_IMAGE_HOSTS.some(
+        (blocked) => host === blocked || host.endsWith(`.${blocked}`)
+      )
+    ) {
+      return null;
+    }
     if (BLOCKED_FILE_EXT_PATTERN.test(parsed.pathname)) return null;
     if (hasRejectedPattern(parsed.pathname, { allowMaritime: options.allowMaritime })) {
       return null;
@@ -762,6 +800,18 @@ async function resolveFromSingleSourceUrl(
   signal?: AbortSignal
 ): Promise<PlaceResolvedImage[]> {
   if (!isSafePublicHttpsUrl(sourceUrl) || signal?.aborted) return [];
+  try {
+    const host = new URL(sourceUrl).hostname.toLowerCase();
+    if (
+      BLOCKED_IMAGE_HOSTS.some(
+        (blocked) => host === blocked || host.endsWith(`.${blocked}`)
+      )
+    ) {
+      return [];
+    }
+  } catch {
+    return [];
+  }
 
   const fetched = await fetchSafeHttps(sourceUrl, {
     timeoutMs: OUTING_CONFIG.timeouts.ogImageMs,

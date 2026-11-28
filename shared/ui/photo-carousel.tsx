@@ -51,6 +51,28 @@ export function PhotoCarousel({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [scrollEdges, setScrollEdges] = useState<{ start: boolean; end: boolean }>({
+    start: false,
+    end: false,
+  });
+
+  const updateScrollEdges = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+    if (maxScroll <= 2) {
+      setScrollEdges((prev) =>
+        !prev.start && !prev.end ? prev : { start: false, end: false }
+      );
+      return;
+    }
+    const pos = Math.abs(track.scrollLeft);
+    const start = pos > 6;
+    const end = pos < maxScroll - 6;
+    setScrollEdges((prev) =>
+      prev.start === start && prev.end === end ? prev : { start, end }
+    );
+  }, []);
 
   const elapsedMsRef = useRef(0);
   const lastTickRef = useRef<number | null>(null);
@@ -198,8 +220,10 @@ export function PhotoCarousel({
   useEffect(() => {
     if (isOutingStrip) {
       scrollCardIntoView(safeIndex);
+      const id = window.requestAnimationFrame(updateScrollEdges);
+      return () => window.cancelAnimationFrame(id);
     }
-  }, [isOutingStrip, safeIndex, scrollCardIntoView]);
+  }, [isOutingStrip, safeIndex, scrollCardIntoView, updateScrollEdges]);
 
   useEffect(() => {
     if (isPaused) {
@@ -469,29 +493,28 @@ export function PhotoCarousel({
           )}
         >
           <div className="relative">
-            {/* Progressive edge blur + fade masks for smooth horizontal scroll */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 start-0 z-10 w-6 bg-gradient-to-r from-background/85 to-transparent backdrop-blur-[1.5px] rtl:bg-gradient-to-l"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 end-0 z-10 w-6 bg-gradient-to-l from-background/85 to-transparent backdrop-blur-[1.5px] rtl:bg-gradient-to-r"
-            />
+            {/* Subtle edge fade only on sides that actually have overflowed cards — never blurs photo 1 */}
+            {scrollEdges.start && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 start-0 z-10 w-5 bg-gradient-to-r from-background/70 to-transparent rtl:bg-gradient-to-l"
+              />
+            )}
+            {scrollEdges.end && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 end-0 z-10 w-5 bg-gradient-to-l from-background/70 to-transparent rtl:bg-gradient-to-r"
+              />
+            )}
 
             <div
               ref={trackRef}
               onScroll={() => {
+                updateScrollEdges();
                 didDragStripRef.current = true;
                 window.setTimeout(() => {
                   didDragStripRef.current = false;
                 }, 120);
-              }}
-              style={{
-                WebkitMaskImage:
-                  "linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)",
-                maskImage:
-                  "linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)",
               }}
               className="scrollbar-hidden flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
