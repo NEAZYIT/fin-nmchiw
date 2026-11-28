@@ -87,7 +87,13 @@ export async function POST(req: Request) {
             runTimedOut ||
             (error instanceof Error && error.name === "TimeoutError");
           const category = timedOut ? "timeout" : status === 429 ? "quota" : "provider";
-          console.warn(`[outing] ${runId} failed: ${category} ${error instanceof Error ? error.name : ""} ${typeof status === "number" ? status : ""}`);
+          const safeDetail =
+            error instanceof Error
+              ? error.message.replace(/AIza[0-9A-Za-z_-]+/g, "[REDACTED]").slice(0, 180)
+              : "";
+          console.warn(
+            `[outing] ${runId} failed: ${category} ${error instanceof Error ? error.name : ""} ${typeof status === "number" ? status : ""} ${safeDetail}`
+          );
           const darija = parsed.data.locale === "darija";
           emit({
             type: "run.failed",

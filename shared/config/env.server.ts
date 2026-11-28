@@ -2,14 +2,29 @@ import "server-only";
 import { z } from "zod";
 import { OUTING_CONFIG } from "./outing-config";
 
+const cleanEnvValue = (value: unknown) =>
+  typeof value === "string"
+    ? value.trim().replace(/^["']|["']$/g, "")
+    : value;
+
+const cleanRequiredString = (message: string) =>
+  z.preprocess(cleanEnvValue, z.string().min(1, message));
+
+const cleanModelString = (fallback: string) =>
+  z.preprocess(cleanEnvValue, z.string().min(1).default(fallback));
+
 const ServerEnvSchema = z.object({
-  GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1, "GOOGLE_GENERATIVE_AI_API_KEY is required"),
-  GEMINI_FALLBACK_MODEL: z.string().default("gemini-3.1-flash-lite"),
-  GEMINI_MODEL: z.string().default("gemini-2.5-flash-lite"),
-  TINYFISH_API_KEY: z.string().min(1, "TINYFISH_API_KEY is required"),
+  GOOGLE_GENERATIVE_AI_API_KEY: cleanRequiredString(
+    "GOOGLE_GENERATIVE_AI_API_KEY is required"
+  ),
+  GEMINI_FALLBACK_MODEL: cleanModelString("gemini-3.1-flash-lite"),
+  GEMINI_MODEL: cleanModelString("gemini-2.5-flash-lite"),
+  TINYFISH_API_KEY: cleanRequiredString("TINYFISH_API_KEY is required"),
   TINYFISH_SEARCH_URL: z.string().url().default("https://api.search.tinyfish.ai"),
   TINYFISH_FETCH_URL: z.string().url().default("https://api.fetch.tinyfish.ai"),
-  OPENROUTESERVICE_API_KEY: z.string().min(1, "OPENROUTESERVICE_API_KEY is required"),
+  OPENROUTESERVICE_API_KEY: cleanRequiredString(
+    "OPENROUTESERVICE_API_KEY is required"
+  ),
   OPENROUTESERVICE_BASE_URL: z
     .string()
     .url()
