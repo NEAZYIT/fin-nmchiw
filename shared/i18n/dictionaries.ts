@@ -134,6 +134,99 @@ export interface Dictionary {
     unknown: string;
     toggleTheme: string;
   };
+  debugMode: {
+    toggleLabel: string;
+    toggleShort: string;
+    title: string;
+    subtitle: string;
+    liveBadge: string;
+    demoBadge: string;
+    idleBadge: string;
+    simulateBtn: string;
+    simulatingBtn: string;
+    resetDemoBtn: string;
+    tabs: {
+      pipeline: string;
+      timeline: string;
+      memory: string;
+    };
+    pipelineIntro: string;
+    status: {
+      idle: string;
+      running: string;
+      done: string;
+      failed: string;
+    };
+    stages: {
+      orchestrator: {
+        name: string;
+        role: string;
+        desc: string;
+      };
+      discovery: {
+        name: string;
+        role: string;
+        desc: string;
+      };
+      geo: {
+        name: string;
+        role: string;
+        desc: string;
+      };
+      budget: {
+        name: string;
+        role: string;
+        desc: string;
+      };
+      planner: {
+        name: string;
+        role: string;
+        desc: string;
+      };
+      openui: {
+        name: string;
+        role: string;
+        desc: string;
+      };
+    };
+    timelineEmpty: string;
+    timelineEmptyHint: string;
+    rawJsonToggle: string;
+    sourcesFound: (count: number) => string;
+    memory: {
+      preferencesTitle: string;
+      notesTitle: string;
+      notesEmpty: string;
+      planTitle: string;
+      planEmpty: string;
+      securityTitle: string;
+      securityDesc: string;
+      cityLabel: string;
+      groupLabel: string;
+      budgetLabel: string;
+      scheduleLabel: string;
+      stopsCount: (count: number) => string;
+      routeLabel: string;
+      notSet: string;
+    };
+  };
+  howItWorks: {
+    badge: string;
+    titlePrefix: string;
+    titleHighlight: string;
+    subtitle: string;
+    backToApp: string;
+    openXRayDrawer: string;
+    schemaTitle: string;
+    schemaHint: string;
+    inputLabel: string;
+    toolsLabel: string;
+    outputLabel: string;
+    parallelBadge: string;
+    deterministicBadge: string;
+    securityBadge: string;
+    liveLogsTitle: string;
+  };
 }
 
 export const dictionaries: Record<Locale, Dictionary> = {
@@ -275,6 +368,104 @@ export const dictionaries: Record<Locale, Dictionary> = {
       unknown: "Non précisé",
       toggleTheme: "Changer le thème",
     },
+    debugMode: {
+      toggleLabel: "Voir comment fonctionne l'IA",
+      toggleShort: "Comment ça marche",
+      title: "Sous le capot de l'IA",
+      subtitle:
+        "Découvrez en direct comment notre agent réfléchit, cherche sur le web et vérifie chaque détail.",
+      liveBadge: "En direct",
+      demoBadge: "Démo animée",
+      idleBadge: "En attente",
+      simulateBtn: "Simuler l'IA (Démo)",
+      simulatingBtn: "Simulation en cours...",
+      resetDemoBtn: "Réinitialiser",
+      tabs: {
+        pipeline: "Cerveau IA",
+        timeline: "Journal",
+        memory: "Mémoire",
+      },
+      pipelineIntro:
+        "Chaque sortie passe par 6 étapes précises : l'IA propose les idées, le web confirme les lieux, et notre code vérifie les prix et trajets.",
+      status: {
+        idle: "Prêt",
+        running: "En action",
+        done: "Validé",
+        failed: "Erreur",
+      },
+      stages: {
+        orchestrator: {
+          name: "1. Compréhension",
+          role: "Chef d'orchestre (Gemini)",
+          desc: "Analyse votre ville, votre budget, le groupe et l'heure pour choisir la meilleure stratégie.",
+        },
+        discovery: {
+          name: "2. Recherche Web",
+          role: "Agent Découverte (TinyFish)",
+          desc: "Cherche de vrais cafés, restos et activités ouverts au Maroc avec leurs vrais tarifs.",
+        },
+        geo: {
+          name: "3. Carte & Trajets",
+          role: "Agent Géo (OpenRouteService)",
+          desc: "Place chaque lieu sur la carte et calcule les vrais temps de marche ou de voiture.",
+        },
+        budget: {
+          name: "4. Calcul Budget",
+          role: "Moteur Déterministe (TypeScript)",
+          desc: "L'IA ne devine jamais les maths : notre code calcule tout au centime près pour le groupe.",
+        },
+        planner: {
+          name: "5. Vérification & Réparation",
+          role: "Agent Qualité (Planner)",
+          desc: "Vérifie la cohérence des horaires, évite les doublons et corrige automatiquement les écarts.",
+        },
+        openui: {
+          name: "6. Interface Interactive",
+          role: "Rendu OpenUI en streaming",
+          desc: "Transforme le plan validé en cartes visuelles, carrousel photo et boutons d'action.",
+        },
+      },
+      timelineEmpty: "Aucune exécution récente enregistrée.",
+      timelineEmptyHint:
+        "Lancez une sortie, envoyez un message dans le chat ou cliquez sur « Simuler l'IA » ci-dessus pour voir chaque étape s'animer.",
+      rawJsonToggle: "Voir les données brutes (JSON)",
+      sourcesFound: (count) => `${count} source${count > 1 ? "s" : ""} web trouvée${count > 1 ? "s" : ""}`,
+      memory: {
+        preferencesTitle: "Ce que vous avez demandé",
+        notesTitle: "Mémoire de conversation",
+        notesEmpty: "Aucune note mémorisée pour le moment. Discutez avec l'IA pour qu'elle retienne vos goûts.",
+        planTitle: "État du programme actuel",
+        planEmpty: "Aucun programme généré pour l'instant.",
+        securityTitle: "Sécurité & Confidentialité",
+        securityDesc:
+          "Les clés API restent strictement sur le serveur. Vos préférences et votre sortie sont sauvegardées uniquement dans votre navigateur.",
+        cityLabel: "Ville",
+        groupLabel: "Groupe",
+        budgetLabel: "Budget / pers.",
+        scheduleLabel: "Créneau",
+        stopsCount: (count) => `${count} étape${count > 1 ? "s" : ""}`,
+        routeLabel: "Trajet",
+        notSet: "Non défini",
+      },
+    },
+    howItWorks: {
+      badge: "Architecture Multi-Agents",
+      titlePrefix: "Comment travaille",
+      titleHighlight: "l'agent IA ?",
+      subtitle:
+        "Visualisez en temps réel comment l'orchestrateur coordonne la recherche web, la géolocalisation, le calcul déterministe du budget et la vérification qualité.",
+      backToApp: "Retour à l'app",
+      openXRayDrawer: "Ouvrir le panneau X-Ray",
+      schemaTitle: "Schéma d'orchestration & sous-agents",
+      schemaHint: "Survolez n'importe quelle étape pour découvrir son rôle, ses outils et son fonctionnement.",
+      inputLabel: "Entrée reçue",
+      toolsLabel: "Outils & Moteurs",
+      outputLabel: "Sortie produite",
+      parallelBadge: "Sous-agents & Moteurs spécialisés",
+      deterministicBadge: "100% Déterministe",
+      securityBadge: "Serveur uniquement",
+      liveLogsTitle: "Journal d'exécution & Mémoire",
+    },
   },
   darija: {
     dir: "rtl",
@@ -410,6 +601,104 @@ export const dictionaries: Record<Locale, Dictionary> = {
       loading: "كيتحمل...",
       unknown: "ما معروفش",
       toggleTheme: "بدل المود",
+    },
+    debugMode: {
+      toggleLabel: "شوف كيفاش خدام الذكاء الاصطناعي (X-Ray)",
+      toggleShort: "كيفاش خدام",
+      title: "من الداخل: كيفاش خدام الوكيل",
+      subtitle:
+        "تفرج مباشرة كيفاش الذكاء الاصطناعي كيفهم طلبك، كيقلب في الويب وكيحسب الميزانية.",
+      liveBadge: "مباشر",
+      demoBadge: "عرض تجريبي",
+      idleBadge: "واجد",
+      simulateBtn: "جرب عرض حي (Demo)",
+      simulatingBtn: "العرض خدام...",
+      resetDemoBtn: "عاود من الأول",
+      tabs: {
+        pipeline: "عقل الوكيل",
+        timeline: "الخطوات",
+        memory: "الذاكرة",
+      },
+      pipelineIntro:
+        "كل خرجة كتدوز من 6 مراحل واضحة: الذكاء الاصطناعي كيقترح، الويب كيأكد البلايص، والكود ديالنا كيحسب الفلوس والطريق بالضبط.",
+      status: {
+        idle: "واجد",
+        running: "خدام دابا",
+        done: "تأكد",
+        failed: "مشكل",
+      },
+      stages: {
+        orchestrator: {
+          name: "1. فهم الطلب",
+          role: "المايسترو (Gemini)",
+          desc: "كيفهم المدينة، الميزانية، شحال بيكم والوقت باش يختار أحسن خطة.",
+        },
+        discovery: {
+          name: "2. البحث في الويب",
+          role: "باحث البلايص (TinyFish)",
+          desc: "كيقلب على قهاوي ومطاعم وأنشطة حقيقية في المغرب بالأثمنة وأوقات العمل.",
+        },
+        geo: {
+          name: "3. الخريطة والطريق",
+          role: "خبير الخرائط (OpenRouteService)",
+          desc: "كيحط كل بلاصة في الخريطة وكيحسب شحال ديال الوقت على الرجلين ولا بالطموبيل.",
+        },
+        budget: {
+          name: "4. حساب الميزانية",
+          role: "محرك الحساب (TypeScript)",
+          desc: "الذكاء الاصطناعي ما كيخمنش الحساب: الكود كيحسب كل درهم وسنتيم بدقة.",
+        },
+        planner: {
+          name: "5. المراجعة والتصحيح",
+          role: "مراقب الجودة (Planner)",
+          desc: "كيراقب الأوقات باش ما يكونش تعارض وكيصحح البرنامج أوتوماتيكياً.",
+        },
+        openui: {
+          name: "6. واجهة تفاعلية",
+          role: "عرض OpenUI مباشر",
+          desc: "كيحول البرنامج لبطاقات زوينة، صور وأزرار تفاعلية قدامك.",
+        },
+      },
+      timelineEmpty: "ما كاين حتى نشاط مسجل دابا.",
+      timelineEmptyHint:
+        "بدا شي خرجة، سول المساعد في الدردشة ولا برك على « جرب عرض حي » الفوق باش تشوف كيفاش كيتحرك.",
+      rawJsonToggle: "شوف البيانات التقنية (JSON)",
+      sourcesFound: (count) => `تلقاو ${count} مصادر من الويب`,
+      memory: {
+        preferencesTitle: "شنو طلبتي",
+        notesTitle: "شنو عقل عليه المساعد",
+        notesEmpty: "مازال ما تسجلات حتى ملاحظة. هضر مع المساعد باش يعقل على ذوقك.",
+        planTitle: "حالة البرنامج الحالي",
+        planEmpty: "مازال ما تصاوب حتى برنامج.",
+        securityTitle: "الأمان والخصوصية",
+        securityDesc:
+          "مفاتيح الـ API كيبقاو في السيرفر بوحدو. المعلومات والبرنامج ديالك كيتحفظو غير في المتصفح ديالك.",
+        cityLabel: "المدينة",
+        groupLabel: "المجموعة",
+        budgetLabel: "الميزانية / فرد",
+        scheduleLabel: "التوقيت",
+        stopsCount: (count) => `${count} محطات`,
+        routeLabel: "المسار",
+        notSet: "ما محددش",
+      },
+    },
+    howItWorks: {
+      badge: "هندسة الوكلاء المتعددين",
+      titlePrefix: "كيفاش كيخدم",
+      titleHighlight: "الوكيل الذكي؟",
+      subtitle:
+        "شوف مباشرة كيفاش المايسترو كينسّق بين البحث في الويب، الخرائط، حساب الميزانية الدقيق ومراقبة الجودة.",
+      backToApp: "رجوع للتطبيق",
+      openXRayDrawer: "فتح لوحة X-Ray",
+      schemaTitle: "مخطط التنسيق والوكلاء الفرعيين",
+      schemaHint: "حط السهم فوق أي مرحلة باش تشوف الدور ديالها، الأدوات وكيفاش كتخدم.",
+      inputLabel: "المعطيات الداخلة",
+      toolsLabel: "الأدوات والمحركات",
+      outputLabel: "النتيجة الخارجة",
+      parallelBadge: "وكلاء فرعيون ومحركات متخصصة",
+      deterministicBadge: "حساب دقيق 100%",
+      securityBadge: "فالسيرفر بوحدو",
+      liveLogsTitle: "سجل التنفيذ والذاكرة",
     },
   },
 };
