@@ -4,8 +4,18 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { ActivityEvent, Plan, Preferences, ReplyLanguage, Source } from "@/entities/outing";
 import type { Locale } from "@/shared/i18n";
+import { publishDebugRunSnapshot } from "@/shared/lib/debug-broadcast";
 
 export type ThemeMode = "light" | "dark";
+
+export interface LiveDebugRun {
+  runId: string | null;
+  active: boolean;
+  mode: "generate" | "revise" | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  events: ActivityEvent[];
+}
 
 export interface OutingDraft {
   city: Preferences["city"] | null;
@@ -37,6 +47,9 @@ interface OutingState {
   _hasHydrated: boolean;
   locale: Locale;
   theme: ThemeMode;
+  debugMode: boolean;
+  debugPanelOpen: boolean;
+  liveDebugRun: LiveDebugRun;
   onboardingStep: number;
   draft: OutingDraft;
   plan: Plan | null;
@@ -46,6 +59,13 @@ interface OutingState {
   setHasHydrated: (hydrated: boolean) => void;
   setLocale: (locale: Locale) => void;
   setTheme: (theme: ThemeMode) => void;
+  setDebugMode: (enabled: boolean) => void;
+  toggleDebugMode: () => void;
+  setDebugPanelOpen: (open: boolean) => void;
+  startLiveDebugRun: (mode: "generate" | "revise") => void;
+  pushLiveDebugEvent: (event: ActivityEvent) => void;
+  finishLiveDebugRun: () => void;
+  syncLiveDebugRun: (run: LiveDebugRun) => void;
   setOnboardingStep: (step: number) => void;
   setCity: (city: Preferences["city"] | null) => void;
   updateDraft: (patch: Partial<OutingDraft>) => void;
@@ -56,6 +76,15 @@ interface OutingState {
   setSelectedPlaceId: (placeId: string | null) => void;
   resetOuting: () => void;
 }
+
+const DEFAULT_LIVE_DEBUG_RUN: LiveDebugRun = {
+  runId: null,
+  active: false,
+  mode: null,
+  startedAt: null,
+  finishedAt: null,
+  events: [],
+};
 
 const DEFAULT_DRAFT: OutingDraft = {
   city: null,
@@ -75,6 +104,9 @@ export const useOutingStore = create<OutingState>()(
       _hasHydrated: false,
       locale: "fr",
       theme: "light",
+      debugMode: false,
+      debugPanelOpen: false,
+      liveDebugRun: DEFAULT_LIVE_DEBUG_RUN,
       onboardingStep: 1,
       draft: DEFAULT_DRAFT,
       plan: null,
@@ -84,6 +116,65 @@ export const useOutingStore = create<OutingState>()(
       setHasHydrated: (hydrated) => set({ _hasHydrated: hydrated }),
       setLocale: (locale) => set({ locale }),
       setTheme: (theme) => set({ theme }),
+      setDebugMode: (debugMode) =>
+        set({ debugMode, debugPanelOpen: debugMode }),
+      toggleDebugMode: () =>
+        set((state) => {
+          const next = !state.debugMode;
+          return { debugMode: next, debugPanelOpen: next };
+        }),
+      setDebugPanelOpen: (debugPanelOpen) => set({ debugPanelOpen }),
+      startLiveDebugRun: (mode) => {
+        const nextRun: LiveDebugRun = {
+          runId: null,
+          active: true,
+          mode,
+          startedAt: Date.now(),
+          finishedAt: null,
+          events: [],
+        };
+        publishDebugRunSnapshot(nextRun);
+        set({ liveDebugRun: nextRun });
+      },
+      pushLiveDebugEvent: (event) =>
+        set((state) => {
+          const events = state.liveDebugRun.events;
+          const prevLast = events[events.length - 1];
+          // Coalesce noisy consecutive text.delta events into one counter update for smooth UI
+          const nextEvents =
+            event.type === "text.delta" && prevLast?.type === "text.delta"
+              ? [
+                  ...events.slice(0, -1),
+                  {
+                    ...event,
+                    label: prevLast.label,
+                    payload: {
+                      chunks:
+                        ((prevLast.payload as { chunks?: number } | undefined)
+                          ?.chunks ?? 1) + 1,
+                    },
+                  },
+                ]
+              : [...events.slice(-149), event];
+          const nextRun: LiveDebugRun = {
+            ...state.liveDebugRun,
+            runId: state.liveDebugRun.runId ?? event.runId,
+            events: nextEvents,
+          };
+          publishDebugRunSnapshot(nextRun);
+          return { liveDebugRun: nextRun };
+        }),
+      finishLiveDebugRun: () =>
+        set((state) => {
+          const nextRun: LiveDebugRun = {
+            ...state.liveDebugRun,
+            active: false,
+            finishedAt: state.liveDebugRun.finishedAt ?? Date.now(),
+          };
+          publishDebugRunSnapshot(nextRun);
+          return { liveDebugRun: nextRun };
+        }),
+      syncLiveDebugRun: (liveDebugRun) => set({ liveDebugRun }),
       setOnboardingStep: (step) => set({ onboardingStep: step }),
       setCity: (city) =>
         set((state) => ({
@@ -145,6 +236,7 @@ export const useOutingStore = create<OutingState>()(
         schemaVersion: state.schemaVersion,
         locale: state.locale,
         theme: state.theme,
+        debugMode: state.debugMode,
         onboardingStep: state.onboardingStep,
         draft: state.draft,
         plan: state.plan,
