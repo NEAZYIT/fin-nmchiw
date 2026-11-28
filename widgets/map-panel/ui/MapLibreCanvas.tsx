@@ -2,10 +2,12 @@
 
 import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Layers, Minus, Plus } from "lucide-react";
+import { Layers, MapPinOff, Minus, Plus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Place, Plan } from "@/entities/outing";
+import { resolveMoroccanCityCenter } from "@/shared/config/cities";
+import { OUTING_CONFIG } from "@/shared/config/outing-config";
 import { centimesToMad } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
 
@@ -13,9 +15,23 @@ interface MapLibreCanvasProps {
   plan: Plan;
   selectedPlaceId: string | null;
   hoveredPlaceId?: string | null;
+  isUpdating?: boolean;
   onSelectPlace: (placeId: string) => void;
   onHoverPlace?: (placeId: string | null) => void;
 }
+
+interface OrderedMapStop {
+  place: Place & { latitude: number; longitude: number };
+  stopNumber: number;
+  displayLongitude: number;
+  displayLatitude: number;
+}
+
+const POPUP_WIDTH_PX = OUTING_CONFIG.map.popupWidthPx;
+const POPUP_ESTIMATED_HEIGHT_PX = OUTING_CONFIG.map.popupEstimatedHeightPx;
+const POPUP_EDGE_PADDING_PX = OUTING_CONFIG.map.popupEdgePaddingPx;
+const POPUP_TOP_SAFE_PX = OUTING_CONFIG.map.popupTopSafePx;
+const MARKER_PILL_CLEARANCE_PX = OUTING_CONFIG.map.markerPillClearancePx;
 
 const STREET_STYLE_URL =
   process.env.NEXT_PUBLIC_MAP_STYLE_URL ||
@@ -54,28 +70,114 @@ const SATELLITE_STYLE: maplibregl.StyleSpecification = {
   ],
 };
 
-function addRouteLayers(
+function fitMapToStops(
   map: maplibregl.Map,
-  geometry: GeoJSON.Geometry | null
+  stops: Array<{ displayLongitude: number; displayLatitude: number }>,
+  durationMs: number
 ) {
-  if (!geometry) return;
-
-  if (map.getSource("outing-route")) {
-    (map.getSource("outing-route") as maplibregl.GeoJSONSource).setData({
-      type: "Feature",
-      properties: {},
-      geometry,
+  if (stops.length > 1) {
+    const bounds = new maplibregl.LngLatBounds();
+    for (const stop of stops) {
+      bounds.extend([stop.displayLongitude, stop.displayLatitude]);
+    }
+    map.fitBounds(bounds, {
+      padding: OUTING_CONFIG.map.fitBoundsPadding,
+      maxZoom: OUTING_CONFIG.map.fitBoundsMaxZoom,
+      duration: durationMs,
     });
+  } else if (stops.length === 1) {
+    map.easeTo({
+      center: [stops[0].displayLongitude, stops[0].displayLatitude],
+      zoom: OUTING_CONFIG.map.defaultZoomWithPlaces,
+      duration: durationMs,
+    });
+  }
+}
+
+/**
+ * Separates circular marker badges in projected screen pixels so numbers never stack or overlap at any zoom.
+ */
+function resolveMarkerPixelOffsets(
+  map: maplibregl.Map,
+  entries: Array<{ marker: maplibregl.Marker; lngLat: [number, number] }>
+) {
+  if (entries.length < 2) {
+    entries.forEach((entry) => entry.marker.setOffset([0, 0]));
     return;
   }
 
+  const minGap = OUTING_CONFIG.map.markerMinPixelGapPx;
+  const projected = entries.map((entry) => map.project(entry.lngLat));
+  const offsets = entries.map(() => ({ x: 0, y: 0 }));
+
+  for (let pass = 0; pass < 6; pass++) {
+    for (let i = 0; i < projected.length; i++) {
+      for (let j = i + 1; j < projected.length; j++) {
+        const ax = projected[i].x + offsets[i].x;
+        const ay = projected[i].y + offsets[i].y;
+        const bx = projected[j].x + offsets[j].x;
+        const by = projected[j].y + offsets[j].y;
+        const dx = bx - ax;
+        const dy = by - ay;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < minGap) {
+          const push = (minGap - dist) / 2 + 1;
+          const ux = dist > 0.01 ? dx / dist : j % 2 === 0 ? 1 : -1;
+          const uy = dist > 0.01 ? dy / dist : j % 2 === 0 ? -0.35 : 0.35;
+          offsets[i].x -= ux * push;
+          offsets[i].y -= uy * push;
+          offsets[j].x += ux * push;
+          offsets[j].y += uy * push;
+        }
+      }
+    }
+  }
+
+  entries.forEach((entry, idx) => {
+    entry.marker.setOffset([
+      Math.round(offsets[idx].x),
+      Math.round(offsets[idx].y),
+    ]);
+  });
+}
+
+function hasValidRouteGeometry(geometry: unknown): geometry is GeoJSON.Geometry {
+  if (!geometry || typeof geometry !== "object") return false;
+  const geo = geometry as { type?: string; coordinates?: unknown };
+  if (!Array.isArray(geo.coordinates)) return false;
+
+  if (geo.type === "MultiLineString") {
+    return geo.coordinates.some(
+      (line) => Array.isArray(line) && line.length >= 2
+    );
+  }
+  return geo.coordinates.length >= 2;
+}
+
+function addRouteLayers(
+  map: maplibregl.Map,
+  geometry: GeoJSON.Geometry | null,
+  routeMode: Plan["route"]["mode"] = null
+) {
+  const dashArray = routeMode === "foot-walking" ? [1.4, 1.8] : undefined;
+  const featureData: GeoJSON.GeoJSON = geometry
+    ? { type: "Feature", properties: {}, geometry }
+    : { type: "FeatureCollection", features: [] };
+
+  if (map.getSource("outing-route")) {
+    (map.getSource("outing-route") as maplibregl.GeoJSONSource).setData(featureData);
+    if (map.getLayer("outing-route-line")) {
+      map.setPaintProperty("outing-route-line", "line-dasharray", dashArray);
+    }
+    return;
+  }
+
+  if (!geometry) return;
+
   map.addSource("outing-route", {
     type: "geojson",
-    data: {
-      type: "Feature",
-      properties: {},
-      geometry,
-    },
+    data: featureData,
   });
 
   map.addLayer({
@@ -84,7 +186,7 @@ function addRouteLayers(
     source: "outing-route",
     layout: { "line-join": "round", "line-cap": "round" },
     paint: {
-      "line-color": "#ffffff",
+      "line-color": OUTING_CONFIG.map.colors.routeCasing,
       "line-width": 7,
       "line-opacity": 0.9,
     },
@@ -96,97 +198,249 @@ function addRouteLayers(
     source: "outing-route",
     layout: { "line-join": "round", "line-cap": "round" },
     paint: {
-      "line-color": "#1265d8",
+      "line-color": OUTING_CONFIG.map.colors.routeLine,
       "line-width": 4,
+      ...(dashArray ? { "line-dasharray": dashArray } : {}),
     },
   });
+}
+
+function buildPartialLineString(
+  coords: [number, number][],
+  fraction: number
+): GeoJSON.LineString {
+  if (fraction >= 1 || coords.length <= 2) {
+    return { type: "LineString", coordinates: coords };
+  }
+  const scaled = Math.max(1, fraction * (coords.length - 1));
+  const fullCount = Math.floor(scaled);
+  const remainder = scaled - fullCount;
+  const slice = coords.slice(0, fullCount + 1);
+  if (fullCount < coords.length - 1 && remainder > 0) {
+    const [x1, y1] = coords[fullCount];
+    const [x2, y2] = coords[fullCount + 1];
+    slice.push([x1 + (x2 - x1) * remainder, y1 + (y2 - y1) * remainder]);
+  }
+  if (slice.length < 2) {
+    return { type: "LineString", coordinates: coords.slice(0, 2) };
+  }
+  return { type: "LineString", coordinates: slice };
 }
 
 export function MapLibreCanvas({
   plan,
   selectedPlaceId,
   hoveredPlaceId = null,
+  isUpdating = false,
   onSelectPlace,
   onHoverPlace,
 }: MapLibreCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<
-    Map<string, { marker: maplibregl.Marker; pill: HTMLSpanElement }>
+    Map<
+      string,
+      {
+        marker: maplibregl.Marker;
+        pill: HTMLSpanElement;
+        lngLat: [number, number];
+      }
+    >
   >(new Map());
+  const onSelectPlaceRef = useRef(onSelectPlace);
+  const onHoverPlaceRef = useRef(onHoverPlace);
+  const lastCoordsSignatureRef = useRef<string>("");
+  const prevPinStatesRef = useRef<Map<string, string>>(new Map());
+  const lastRouteKeyRef = useRef<string>("");
+  const prevFocusIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    onSelectPlaceRef.current = onSelectPlace;
+    onHoverPlaceRef.current = onHoverPlace;
+  }, [onSelectPlace, onHoverPlace]);
 
   const locale = useOutingStore((s) => s.locale);
   const [mapMode, setMapMode] = useState<"street" | "satellite">("satellite");
-  const [snappedGeometry, setSnappedGeometry] = useState<GeoJSON.Geometry | null>(
+  const [mapReady, setMapReady] = useState(false);
+  const [localHoveredPlaceId, setLocalHoveredPlaceId] = useState<string | null>(
     null
   );
-  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(
-    null
+  const [snappedGeometry, setSnappedGeometry] = useState<{
+    planId: string;
+    geometry: GeoJSON.Geometry;
+  } | null>(null);
+  const [hoverPoint, setHoverPoint] = useState<{
+    x: number;
+    y: number;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
+  const [popupHeight, setPopupHeight] = useState<number>(POPUP_ESTIMATED_HEIGHT_PX);
+  const [failedThumbUrls, setFailedThumbUrls] = useState<Set<string>>(
+    () => new Set()
   );
-  const [failedThumbUrl, setFailedThumbUrl] = useState<string | null>(null);
 
-  const rawCoords = (
-    plan.route.geometry as { coordinates?: unknown[] } | null
-  )?.coordinates;
-  const hasRealRoute = Array.isArray(rawCoords) && rawCoords.length >= 5;
+  const handlePopupRef = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const measured = node.offsetHeight;
+    if (measured > 0) {
+      setPopupHeight((prev) => (prev === measured ? prev : measured));
+    }
+  }, []);
+
+  const cityCenter = useMemo(
+    () =>
+      resolveMoroccanCityCenter(
+        plan.preferences.city,
+        OUTING_CONFIG.map.defaultCenter
+      ),
+    [plan.preferences.city]
+  );
+
+  const hasRealRoute = hasValidRouteGeometry(plan.route.geometry);
+  const activeSnappedGeometry =
+    snappedGeometry?.planId === plan.id ? snappedGeometry.geometry : null;
   const resolvedGeometry = hasRealRoute
     ? (plan.route.geometry as GeoJSON.Geometry)
-    : (snappedGeometry ?? (plan.route.geometry as GeoJSON.Geometry) ?? null);
+    : (activeSnappedGeometry ??
+      (hasValidRouteGeometry(plan.route.geometry) ? plan.route.geometry : null));
+
+  const orderedStops = useMemo<OrderedMapStop[]>(() => {
+    const byId = new Map(plan.places.map((p) => [p.id, p]));
+    const raw: Array<{
+      place: Place & { latitude: number; longitude: number };
+      stopNumber: number;
+    }> = [];
+    const seenPlaceIds = new Set<string>();
+
+    plan.stops.forEach((stop, idx) => {
+      const p = byId.get(stop.placeId);
+      if (
+        p &&
+        !seenPlaceIds.has(p.id) &&
+        typeof p.latitude === "number" &&
+        Number.isFinite(p.latitude) &&
+        typeof p.longitude === "number" &&
+        Number.isFinite(p.longitude)
+      ) {
+        seenPlaceIds.add(p.id);
+        raw.push({
+          place: p as Place & { latitude: number; longitude: number },
+          stopNumber: idx + 1,
+        });
+      }
+    });
+
+    plan.places.forEach((p, idx) => {
+      if (
+        !seenPlaceIds.has(p.id) &&
+        typeof p.latitude === "number" &&
+        Number.isFinite(p.latitude) &&
+        typeof p.longitude === "number" &&
+        Number.isFinite(p.longitude)
+      ) {
+        seenPlaceIds.add(p.id);
+        raw.push({
+          place: p as Place & { latitude: number; longitude: number },
+          stopNumber: idx + 1,
+        });
+      }
+    });
+
+    // Separate nearly-identical coordinates slightly so stacked badge numbers stay legible
+    const result: OrderedMapStop[] = raw.map((entry) => ({
+      ...entry,
+      displayLongitude: entry.place.longitude,
+      displayLatitude: entry.place.latitude,
+    }));
+
+    const visited = new Set<number>();
+    for (let i = 0; i < result.length; i++) {
+      if (visited.has(i)) continue;
+      const cluster = [i];
+      for (let j = i + 1; j < result.length; j++) {
+        if (visited.has(j)) continue;
+        const dLon = Math.abs(result[j].place.longitude - result[i].place.longitude);
+        const dLat = Math.abs(result[j].place.latitude - result[i].place.latitude);
+        if (dLon < 0.00022 && dLat < 0.00022) {
+          cluster.push(j);
+        }
+      }
+      if (cluster.length > 1) {
+        const radius = 0.00026;
+        cluster.forEach((memberIdx, k) => {
+          visited.add(memberIdx);
+          const angle = (2 * Math.PI * k) / cluster.length - Math.PI / 2;
+          result[memberIdx].displayLongitude += Math.cos(angle) * radius;
+          result[memberIdx].displayLatitude += Math.sin(angle) * radius;
+        });
+      } else {
+        visited.add(i);
+      }
+    }
+
+    return result;
+  }, [plan.places, plan.stops]);
 
   const validPlaces = useMemo(
-    () =>
-      plan.places.filter(
-        (p): p is Place & { latitude: number; longitude: number } =>
-          typeof p.latitude === "number" && typeof p.longitude === "number"
-      ),
-    [plan.places]
+    () => orderedStops.map((s) => s.place),
+    [orderedStops]
   );
 
-  // Snap sparse (<5 points) routes to real streets via HeiGIT ORS /api/route
+  const effectiveHoveredPlaceId = onHoverPlace
+    ? hoveredPlaceId
+    : localHoveredPlaceId;
+
+  // Snap missing route geometry via HeiGIT ORS /api/route when idle and needed
   useEffect(() => {
-    if (hasRealRoute || validPlaces.length < 2) return;
+    if (hasRealRoute || isUpdating || validPlaces.length < 2) return;
     const controller = new AbortController();
-
-    fetch("/api/route", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        coordinates: validPlaces.map((p) => [p.longitude, p.latitude]),
-        profile: "driving-car",
-      }),
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { geometry?: GeoJSON.Geometry } | null) => {
-        if (data?.geometry) {
-          setSnappedGeometry(data.geometry);
-          const map = mapRef.current;
-          if (map && map.isStyleLoaded()) {
-            addRouteLayers(map, data.geometry);
-          }
-        }
+    const timer = window.setTimeout(() => {
+      fetch("/api/route", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          coordinates: validPlaces.map((p) => [p.longitude, p.latitude]),
+          profile: plan.route.mode ?? "foot-walking",
+        }),
+        signal: controller.signal,
       })
-      .catch(() => {
-        // Keep existing geometry if route snap fails
-      });
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { geometry?: GeoJSON.Geometry } | null) => {
+          if (data?.geometry && hasValidRouteGeometry(data.geometry)) {
+            setSnappedGeometry({ planId: plan.id, geometry: data.geometry });
+            const map = mapRef.current;
+            if (map && map.isStyleLoaded()) {
+              addRouteLayers(map, data.geometry, plan.route.mode);
+            }
+          }
+        })
+        .catch(() => {
+          // Keep existing geometry if route snap fails
+        });
+    }, 700);
 
-    return () => controller.abort();
-  }, [hasRealRoute, plan.id, validPlaces]);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [hasRealRoute, isUpdating, plan.id, plan.route.mode, validPlaces]);
 
+  // Initialize MapLibre instance once per plan.id
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     maplibregl.setWorkerUrl("/maplibre-gl-worker.js");
 
-    const firstCenter: [number, number] = validPlaces[0]
+    const initialCenter: [number, number] = validPlaces[0]
       ? [validPlaces[0].longitude, validPlaces[0].latitude]
-      : [-5.813, 35.767];
+      : cityCenter;
 
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: SATELLITE_STYLE,
-      center: firstCenter,
-      zoom: 13.5,
+      center: initialCenter,
+      zoom: validPlaces.length > 0 ? 13.5 : 12.5,
       attributionControl: false,
     });
 
@@ -196,43 +450,27 @@ export function MapLibreCanvas({
     );
 
     map.on("load", () => {
-      addRouteLayers(map, resolvedGeometry);
-      if (validPlaces.length > 1) {
-        const bounds = new maplibregl.LngLatBounds();
-        for (const p of validPlaces) {
-          bounds.extend([p.longitude, p.latitude]);
-        }
-        map.fitBounds(bounds, { padding: 64, maxZoom: 15.5, duration: 500 });
+      setMapReady(true);
+      if (resolvedGeometry) {
+        addRouteLayers(map, resolvedGeometry, plan.route.mode);
       }
+      fitMapToStops(map, orderedStops, 500);
+      resolveMarkerPixelOffsets(map, Array.from(markersRef.current.values()));
     });
 
-    const markerMap = markersRef.current;
-    validPlaces.forEach((place, idx) => {
-      const wrapper = document.createElement("button");
-      wrapper.type = "button";
-      wrapper.className = "cursor-pointer bg-transparent border-0 p-0";
-      wrapper.setAttribute("aria-label", place.name);
-
-      const pill = document.createElement("span");
-      pill.textContent = String(idx + 1);
-      pill.className =
-        "flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#1265D8] text-xs font-bold text-white shadow-md transition-all duration-150";
-      wrapper.appendChild(pill);
-
-      wrapper.addEventListener("click", () => onSelectPlace(place.id));
-      wrapper.addEventListener("mouseenter", () => onHoverPlace?.(place.id));
-      wrapper.addEventListener("mouseleave", () => onHoverPlace?.(null));
-
-      const marker = new maplibregl.Marker({ element: wrapper })
-        .setLngLat([place.longitude, place.latitude])
-        .addTo(map);
-
-      markerMap.set(place.id, { marker, pill });
-    });
+    const syncOffsets = () => {
+      resolveMarkerPixelOffsets(map, Array.from(markersRef.current.values()));
+    };
+    map.on("zoom", syncOffsets);
+    map.on("moveend", syncOffsets);
 
     mapRef.current = map;
+    const markerMap = markersRef.current;
 
     return () => {
+      setMapReady(false);
+      map.off("zoom", syncOffsets);
+      map.off("moveend", syncOffsets);
       for (const { marker } of markerMap.values()) {
         marker.remove();
       }
@@ -243,6 +481,146 @@ export function MapLibreCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.id]);
 
+  // Sync markers only when stop numbers or coordinates change (keeps pins steady when images hydrate)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const coordsSignature = orderedStops
+      .map(
+        (s) =>
+          `${s.place.id}#${s.stopNumber}:${s.displayLongitude.toFixed(4)},${s.displayLatitude.toFixed(4)}`
+      )
+      .join("|");
+
+    if (coordsSignature === lastCoordsSignatureRef.current && markersRef.current.size > 0) {
+      return;
+    }
+
+    const hadPrevious = lastCoordsSignatureRef.current !== "";
+    lastCoordsSignatureRef.current = coordsSignature;
+
+    const markerMap = markersRef.current;
+    for (const { marker } of markerMap.values()) {
+      marker.remove();
+    }
+    markerMap.clear();
+
+    const setHovered = (placeId: string | null) => {
+      setLocalHoveredPlaceId(placeId);
+      onHoverPlaceRef.current?.(placeId);
+    };
+
+    const nextPinStates = new Map<string, string>();
+    orderedStops.forEach((entry, idx) => {
+      const { place, stopNumber, displayLongitude, displayLatitude } = entry;
+      const pinState = `${stopNumber}:${displayLongitude.toFixed(4)},${displayLatitude.toFixed(4)}`;
+      nextPinStates.set(place.id, pinState);
+      const isNewOrUpdated =
+        hadPrevious && prevPinStatesRef.current.get(place.id) !== pinState;
+
+      const wrapper = document.createElement("button");
+      wrapper.type = "button";
+      wrapper.className =
+        "relative cursor-pointer bg-transparent border-0 p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-full";
+      wrapper.setAttribute("aria-label", `${stopNumber}. ${place.name}`);
+      wrapper.title = `${stopNumber}. ${place.name}`;
+
+      if (isNewOrUpdated) {
+        const halo = document.createElement("span");
+        halo.className =
+          "outing-map-pin-halo pointer-events-none absolute inset-0 rounded-full bg-[#1265D8]";
+        halo.style.setProperty("--pin-delay", `${idx * 70}ms`);
+        wrapper.appendChild(halo);
+      }
+
+      const pill = document.createElement("span");
+      pill.textContent = String(stopNumber);
+      pill.className =
+        `relative flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#1265D8] text-xs font-bold text-white shadow-md transition-all duration-150${isNewOrUpdated ? " outing-map-pin-enter" : ""}`;
+      if (isNewOrUpdated) {
+        pill.style.setProperty("--pin-delay", `${idx * 70}ms`);
+      }
+      wrapper.appendChild(pill);
+
+      wrapper.addEventListener("click", () => onSelectPlaceRef.current(place.id));
+      wrapper.addEventListener("mouseenter", () => setHovered(place.id));
+      wrapper.addEventListener("mouseleave", () => setHovered(null));
+      wrapper.addEventListener("focus", () => setHovered(place.id));
+      wrapper.addEventListener("blur", () => setHovered(null));
+
+      const lngLat: [number, number] = [displayLongitude, displayLatitude];
+      const marker = new maplibregl.Marker({ element: wrapper })
+        .setLngLat(lngLat)
+        .addTo(map);
+
+      markerMap.set(place.id, { marker, pill, lngLat });
+    });
+    prevPinStatesRef.current = nextPinStates;
+
+    if (orderedStops.length === 0) {
+      map.easeTo({
+        center: cityCenter,
+        zoom: OUTING_CONFIG.map.defaultZoomCityOnly,
+        duration: 320,
+      });
+      return;
+    }
+
+    if (hadPrevious && mapReady) {
+      fitMapToStops(map, orderedStops, OUTING_CONFIG.map.fitBoundsDurationMs);
+    }
+    resolveMarkerPixelOffsets(map, Array.from(markerMap.values()));
+  }, [orderedStops, cityCenter, mapReady]);
+
+  // Smoothly animate route line drawing (or clear stale route) when resolvedGeometry or route.mode updates
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !map.isStyleLoaded()) return;
+
+    if (!resolvedGeometry) {
+      addRouteLayers(map, null, plan.route.mode);
+      return;
+    }
+
+    const routeKey = `${plan.route.mode ?? "unknown"}:${JSON.stringify(resolvedGeometry)}`;
+    const shouldAnimate =
+      lastRouteKeyRef.current !== "" &&
+      lastRouteKeyRef.current !== routeKey &&
+      resolvedGeometry.type === "LineString" &&
+      Array.isArray(resolvedGeometry.coordinates) &&
+      resolvedGeometry.coordinates.length >= 2 &&
+      typeof window !== "undefined" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    lastRouteKeyRef.current = routeKey;
+
+    if (!shouldAnimate) {
+      addRouteLayers(map, resolvedGeometry, plan.route.mode);
+      return;
+    }
+
+    const fullCoords = (resolvedGeometry as GeoJSON.LineString).coordinates as [
+      number,
+      number,
+    ][];
+    const durationMs = OUTING_CONFIG.map.routeDrawDurationMs;
+    const startTime = performance.now();
+    let rafId = 0;
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      addRouteLayers(map, buildPartialLineString(fullCoords, eased), plan.route.mode);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [mapReady, plan.route.mode, resolvedGeometry]);
+
   // Switch between Street and Satellite styles without losing route/markers
   const handleToggleStyle = () => {
     const map = mapRef.current;
@@ -251,7 +629,7 @@ export function MapLibreCanvas({
     if (!map) return;
 
     map.once("style.load", () => {
-      addRouteLayers(map, resolvedGeometry);
+      addRouteLayers(map, resolvedGeometry, plan.route.mode);
     });
     map.setStyle(nextMode === "satellite" ? SATELLITE_STYLE : STREET_STYLE_URL);
   };
@@ -259,45 +637,61 @@ export function MapLibreCanvas({
   // Sync active/hovered inner pill style, smooth pan & floating marker tooltip position
   useEffect(() => {
     const map = mapRef.current;
-    const focusId = hoveredPlaceId ?? selectedPlaceId;
+    const focusId = effectiveHoveredPlaceId ?? selectedPlaceId;
 
     for (const [id, { marker, pill }] of markersRef.current.entries()) {
       const isSelected = id === selectedPlaceId;
-      const isHovered = id === hoveredPlaceId;
+      const isHovered = id === effectiveHoveredPlaceId;
       pill.style.transform = isHovered
         ? "scale(1.25)"
         : isSelected
           ? "scale(1.15)"
           : "scale(1)";
       pill.style.backgroundColor = isHovered
-        ? "#0f4fb3"
+        ? OUTING_CONFIG.map.colors.markerHover
         : isSelected
-          ? "#151515"
-          : "#1265D8";
+          ? OUTING_CONFIG.map.colors.markerSelected
+          : OUTING_CONFIG.map.colors.markerDefault;
       marker.getElement().style.zIndex = isHovered || isSelected ? "20" : "10";
     }
 
     if (!map) return;
 
     const updateHoverCoords = () => {
-      if (!hoveredPlaceId) {
+      if (!effectiveHoveredPlaceId) {
         setHoverPoint((prev) => (prev === null ? prev : null));
         return;
       }
-      const hoveredTarget = validPlaces.find((p) => p.id === hoveredPlaceId);
+      const hoveredTarget = validPlaces.find(
+        (p) => p.id === effectiveHoveredPlaceId
+      );
       if (!hoveredTarget) {
         setHoverPoint((prev) => (prev === null ? prev : null));
         return;
       }
-      const pt = map.project([hoveredTarget.longitude, hoveredTarget.latitude]);
+      const hoveredEntry = markersRef.current.get(effectiveHoveredPlaceId);
+      const basePt = map.project(
+        hoveredEntry?.lngLat ?? [hoveredTarget.longitude, hoveredTarget.latitude]
+      );
+      const markerOffset = hoveredEntry?.marker.getOffset();
+      const pt = {
+        x: basePt.x + (markerOffset?.x ?? 0),
+        y: basePt.y + (markerOffset?.y ?? 0),
+      };
+      const containerWidth = containerRef.current?.clientWidth ?? 420;
+      const containerHeight = containerRef.current?.clientHeight ?? 360;
       setHoverPoint((prev) =>
-        prev && Math.abs(prev.x - pt.x) < 0.5 && Math.abs(prev.y - pt.y) < 0.5
+        prev &&
+        Math.abs(prev.x - pt.x) < 0.5 &&
+        Math.abs(prev.y - pt.y) < 0.5 &&
+        prev.containerWidth === containerWidth &&
+        prev.containerHeight === containerHeight
           ? prev
-          : { x: pt.x, y: pt.y }
+          : { x: pt.x, y: pt.y, containerWidth, containerHeight }
       );
     };
 
-    if (focusId) {
+    if (focusId && focusId !== prevFocusIdRef.current) {
       const target = validPlaces.find((p) => p.id === focusId);
       if (target) {
         map.easeTo({
@@ -306,24 +700,64 @@ export function MapLibreCanvas({
         });
       }
     }
+    prevFocusIdRef.current = focusId ?? null;
 
     updateHoverCoords();
     map.on("move", updateHoverCoords);
     return () => {
       map.off("move", updateHoverCoords);
     };
-  }, [hoveredPlaceId, selectedPlaceId, validPlaces]);
+  }, [effectiveHoveredPlaceId, selectedPlaceId, validPlaces]);
 
-  const hoveredPlace = hoveredPlaceId
-    ? validPlaces.find((p) => p.id === hoveredPlaceId) ?? null
+  const hoveredStop = effectiveHoveredPlaceId
+    ? orderedStops.find((s) => s.place.id === effectiveHoveredPlaceId) ?? null
     : null;
-  const hoveredThumbUrl =
-    hoveredPlace?.imageUrl && failedThumbUrl !== hoveredPlace.imageUrl
-      ? hoveredPlace.imageUrl
-      : null;
+  const hoveredPlace = hoveredStop?.place ?? null;
+  const hoveredStopNumber = hoveredStop?.stopNumber ?? null;
+
+  const hoveredThumbUrl = useMemo(() => {
+    if (!hoveredPlace) return null;
+    if (hoveredPlace.imageUrl && !failedThumbUrls.has(hoveredPlace.imageUrl)) {
+      return hoveredPlace.imageUrl;
+    }
+    const fallback = hoveredPlace.images?.find(
+      (img) => Boolean(img.url) && !failedThumbUrls.has(img.url)
+    );
+    return fallback?.url ?? null;
+  }, [hoveredPlace, failedThumbUrls]);
+
+  const clampedPopupPosition = useMemo(() => {
+    if (!hoverPoint) return null;
+    const { containerWidth, containerHeight } = hoverPoint;
+
+    const maxLeft = Math.max(
+      POPUP_EDGE_PADDING_PX,
+      containerWidth - POPUP_WIDTH_PX - POPUP_EDGE_PADDING_PX
+    );
+    const left = Math.max(
+      POPUP_EDGE_PADDING_PX,
+      Math.min(maxLeft, hoverPoint.x - POPUP_WIDTH_PX / 2)
+    );
+
+    const aboveTop = hoverPoint.y - MARKER_PILL_CLEARANCE_PX - popupHeight;
+    const belowTop = hoverPoint.y + MARKER_PILL_CLEARANCE_PX;
+    const preferredTop =
+      aboveTop >= POPUP_TOP_SAFE_PX ? aboveTop : belowTop;
+
+    const maxTop = Math.max(
+      POPUP_EDGE_PADDING_PX,
+      containerHeight - popupHeight - POPUP_EDGE_PADDING_PX
+    );
+    const top = Math.max(
+      POPUP_EDGE_PADDING_PX,
+      Math.min(maxTop, preferredTop)
+    );
+
+    return { left, top };
+  }, [hoverPoint, popupHeight]);
 
   return (
-    <div className="relative h-full min-h-[340px] w-full rounded-[18px] overflow-hidden">
+    <div className="relative h-full min-h-[340px] w-full overflow-hidden rounded-[18px]">
       <div ref={containerRef} className="h-full w-full" />
 
       {/* iOS Glass Top-Left Controls: + / - Zoom & Street / Satellite Toggle */}
@@ -366,35 +800,93 @@ export function MapLibreCanvas({
         </button>
       </div>
 
-      {/* Floating Hover Preview Card anchored above the hovered marker */}
+      {/* Live map update status pill when revision is in progress */}
       <AnimatePresence>
-        {hoveredPlace && hoverPoint && (
+        {isUpdating && (
           <motion.div
-            initial={{ opacity: 0, y: 6, scale: 0.96 }}
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18 }}
+            role="status"
+            className="pointer-events-none absolute left-3.5 right-3.5 top-16 z-20 flex justify-center"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-background/85 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md backdrop-blur-xl">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+              <span>
+                {locale === "darija"
+                  ? "جاري تحديث المسار والأرقام..."
+                  : "Mise à jour de l’itinéraire..."}
+              </span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Status pill when no places have coordinates */}
+      {!isUpdating && validPlaces.length === 0 && (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-3.5 right-3.5 top-16 z-20 flex justify-center"
+        >
+          <div className="inline-flex max-w-full items-center gap-2 rounded-full border border-border/80 bg-background/85 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-md backdrop-blur-xl">
+            <MapPinOff className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="truncate">
+              {locale === "darija"
+                ? `الإحداثيات ما متوفراش لهاد البلايص — الخريطة مركزة على ${plan.preferences.city.name}`
+                : `Coordonnées indisponibles pour ces lieux — centré sur ${plan.preferences.city.name}`}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Hover/Focus Preview Card clamped within map container */}
+      <AnimatePresence>
+        {hoveredPlace && clampedPopupPosition && (
+          <motion.div
+            ref={handlePopupRef}
+            key={hoveredPlace.id}
+            initial={{ opacity: 0, y: 4, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.96 }}
             transition={{ duration: 0.16 }}
             style={{
-              left: hoverPoint.x,
-              top: hoverPoint.y,
+              left: clampedPopupPosition.left,
+              top: clampedPopupPosition.top,
+              width: POPUP_WIDTH_PX,
             }}
-            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-[calc(100%+18px)] w-60 rounded-2xl border border-border bg-background/95 p-2.5 shadow-xl backdrop-blur-md"
+            className="pointer-events-none absolute z-30 rounded-2xl border border-border bg-background/95 p-2.5 shadow-xl backdrop-blur-md"
           >
             <div className="flex items-center gap-2.5">
               {hoveredThumbUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  key={hoveredThumbUrl}
                   src={hoveredThumbUrl}
                   alt={hoveredPlace.name}
-                  onError={() => setFailedThumbUrl(hoveredThumbUrl)}
+                  onError={() =>
+                    setFailedThumbUrls((prev) => {
+                      const next = new Set(prev);
+                      next.add(hoveredThumbUrl);
+                      return next;
+                    })
+                  }
                   className="h-11 w-11 shrink-0 rounded-xl border border-border/60 object-cover"
                 />
               )}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-bold text-foreground">
+                <p
+                  title={hoveredPlace.name}
+                  className="line-clamp-2 text-xs leading-snug font-bold text-foreground"
+                >
+                  {hoveredStopNumber ? (
+                    <span className="me-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-white align-text-top">
+                      {hoveredStopNumber}
+                    </span>
+                  ) : null}
                   {hoveredPlace.name}
                 </p>
-                <p className="truncate text-[11px] text-muted">
+                <p className="mt-0.5 truncate text-[11px] text-muted">
                   {hoveredPlace.category}
                   {hoveredPlace.cost.maxCentimes
                     ? ` · ${centimesToMad(hoveredPlace.cost.maxCentimes)} DH`

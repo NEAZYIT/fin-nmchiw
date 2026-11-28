@@ -6,15 +6,19 @@ export {
 } from "./model/events";
 export {
   EstimateSchema,
+  PlaceImageItemSchema,
   PlaceSchema,
   PlanSchema,
   PreferencesSchema,
+  ReplyLanguageSchema,
   SourceSchema,
   StopSchema,
   type Estimate,
   type Place,
+  type PlaceImageItem,
   type Plan,
   type Preferences,
+  type ReplyLanguage,
   type Source,
   type Stop,
 } from "./model/schemas";

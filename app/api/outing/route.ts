@@ -42,10 +42,11 @@ export async function POST(req: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       let sequence = 0;
+      let streamClosed = false;
       const emit = (
         partial: Omit<ActivityEvent, "runId" | "sequence" | "timestamp">
       ) => {
-        if (req.signal.aborted) return;
+        if (req.signal.aborted || streamClosed) return;
         sequence += 1;
         const event: ActivityEvent = {
           runId,
@@ -56,14 +57,15 @@ export async function POST(req: Request) {
         controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
       };
 
+      let runTimedOut = false;
       const timeoutController = new AbortController();
-      const timeoutId = setTimeout(
-        () => timeoutController.abort(),
-        env.RUN_TIMEOUT_MS
-      );
+      const timeoutId = setTimeout(() => {
+        runTimedOut = true;
+        timeoutController.abort(new Error("Outing run timed out"));
+      }, env.RUN_TIMEOUT_MS);
 
-      const onAbort = () => timeoutController.abort();
-      req.signal.addEventListener("abort", onAbort);
+      const onAbort = () => timeoutController.abort(req.signal.reason);
+      req.signal.addEventListener("abort", onAbort, { once: true });
 
       try {
         await runOutingOrchestrator({
@@ -81,7 +83,9 @@ export async function POST(req: Request) {
       } catch (error) {
         if (!req.signal.aborted) {
           const status = (error as { statusCode?: unknown } | null)?.statusCode;
-          const timedOut = timeoutController.signal.aborted;
+          const timedOut =
+            runTimedOut ||
+            (error instanceof Error && error.name === "TimeoutError");
           const category = timedOut ? "timeout" : status === 429 ? "quota" : "provider";
           console.warn(`[outing] ${runId} failed: ${category} ${error instanceof Error ? error.name : ""} ${typeof status === "number" ? status : ""}`);
           const darija = parsed.data.locale === "darija";
@@ -97,7 +101,12 @@ export async function POST(req: Request) {
       } finally {
         clearTimeout(timeoutId);
         req.signal.removeEventListener("abort", onAbort);
-        controller.close();
+        streamClosed = true;
+        try {
+          controller.close();
+        } catch {
+          // Stream already closed
+        }
       }
     },
   });

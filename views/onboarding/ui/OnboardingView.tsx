@@ -60,7 +60,8 @@ export function OnboardingView() {
     if (step === 1) return Boolean(selectedCity);
     if (step === 2) return true;
     if (step === 3) return Boolean(date && startTime && durationMinutes > 0);
-    if (step === 4) return budgetPerPersonCentimes >= 5000;
+    if (step === 4)
+      return budgetPerPersonCentimes !== null && budgetPerPersonCentimes >= 0;
     if (step === 5) return interests.length > 0;
     return false;
   })();

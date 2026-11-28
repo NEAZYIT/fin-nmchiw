@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { ActivityEvent, Plan, Preferences } from "@/entities/outing";
+import type { ActivityEvent, Plan, Preferences, ReplyLanguage, Source } from "@/entities/outing";
 import type { Locale } from "@/shared/i18n";
 
 export type ThemeMode = "light" | "dark";
@@ -14,7 +14,7 @@ export interface OutingDraft {
   date: string;
   startTime: string;
   durationMinutes: number;
-  budgetPerPersonCentimes: number;
+  budgetPerPersonCentimes: number | null;
   interests: string[];
 }
 
@@ -24,6 +24,10 @@ export interface ChatMessageItem {
   content: string;
   openui?: string;
   activity?: ActivityEvent[];
+  sources?: Source[];
+  replyLanguage?: ReplyLanguage;
+  runStartedAt?: number;
+  textComplete?: boolean;
   isStreaming?: boolean;
   createdAt: string;
 }
@@ -58,16 +62,16 @@ const DEFAULT_DRAFT: OutingDraft = {
   group: "friends",
   people: 3,
   date: "",
-  startTime: "15:00",
-  durationMinutes: 240,
-  budgetPerPersonCentimes: 20000,
+  startTime: "",
+  durationMinutes: 0,
+  budgetPerPersonCentimes: null,
   interests: [],
 };
 
 export const useOutingStore = create<OutingState>()(
   persist(
     (set) => ({
-      schemaVersion: 1,
+      schemaVersion: 3,
       _hasHydrated: false,
       locale: "fr",
       theme: "light",
@@ -114,7 +118,29 @@ export const useOutingStore = create<OutingState>()(
     }),
     {
       name: "fin-nmchiw:v1",
+      version: 3,
       storage: createJSONStorage(() => localStorage),
+      migrate: (persistedState, version) => {
+        if (!persistedState || typeof persistedState !== "object") {
+          return persistedState as OutingState;
+        }
+        const state = persistedState as Partial<OutingState>;
+        if (version < 3) {
+          const cleanedMessages = Array.isArray(state.messages)
+            ? state.messages.map((msg) =>
+                msg && typeof msg === "object" && msg.openui && /PlaceCard\(/.test(msg.openui)
+                  ? { ...msg, openui: undefined }
+                  : msg
+              )
+            : [];
+          return {
+            ...state,
+            schemaVersion: 3,
+            messages: cleanedMessages,
+          } as OutingState;
+        }
+        return state as OutingState;
+      },
       partialize: (state) => ({
         schemaVersion: state.schemaVersion,
         locale: state.locale,

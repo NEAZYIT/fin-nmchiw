@@ -1,4 +1,4 @@
-import type { Plan, Source } from "./schemas";
+import type { Plan, ReplyLanguage, Source } from "./schemas";
 
 export type ActivityEventType =
   | "run.started"
@@ -10,7 +10,9 @@ export type ActivityEventType =
   | "tool.failed"
   | "search.sources"
   | "text.delta"
+  | "text.done"
   | "openui.delta"
+  | "plan.preview"
   | "plan.committed"
   | "conversation.updated"
   | "run.completed"
@@ -22,7 +24,8 @@ export interface WebSearchStepPayload {
   query?: string;
   brand?: string;
   meta?: string;
-  agent?: "Orchestrator" | "Discovery" | "Geo" | "Budget";
+  resultsCount?: number;
+  agent?: "Orchestrator" | "Discovery" | "Geo" | "Budget" | "Planner";
   sources?: Array<{
     id: string;
     title: string;
@@ -48,4 +51,5 @@ export interface PlanCommittedPayload {
   plan: Plan;
   summary: string;
   sources: Source[];
+  replyLanguage?: ReplyLanguage;
 }

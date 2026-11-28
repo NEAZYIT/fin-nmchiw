@@ -94,6 +94,11 @@ export interface Dictionary {
     webSearchTitle: string;
     sourcesTitle: string;
     thinkingLabel: string;
+    workingLabel: string;
+    thinkingDoneLabel: string;
+    thinkingFailedLabel: string;
+    seeMoreLabel: string;
+    seeLessLabel: string;
     statusDone: string;
     statusRunning: string;
     statusPending: string;
@@ -109,10 +114,10 @@ export interface Dictionary {
       changeDuration: string;
     };
     chatPlaceholder: string;
-    transportSummary: string;
     totalLabel: string;
     freeLabel: string;
-    fixtureBadge: string;
+    unconfirmedLabel: string;
+    latestMessageLabel: string;
     tabs: {
       plan: string;
       map: string;
@@ -188,13 +193,13 @@ export const dictionaries: Record<Locale, Dictionary> = {
         halfDay: "Demi-journée",
         fullDay: "Toute la journée",
       },
-      resolvedLabel: "Créneau retenu (Casablanca)",
+      resolvedLabel: "Créneau retenu (Heure du Maroc)",
       pastSlotHint: "Ce créneau est déjà passé aujourd'hui.",
     },
     budgetStep: {
       titlePrefix: "Quel est votre",
       titleHighlight: "budget ?",
-      subtitle: "Définissez un budget estimé par personne.",
+      subtitle: "Définissez un budget estimé par personne (0 DH possible pour une sortie gratuite).",
       perPersonSuffix: "/ pers.",
       presets: {
         eco: "Économique",
@@ -230,6 +235,11 @@ export const dictionaries: Record<Locale, Dictionary> = {
       webSearchTitle: "Recherche web en cours",
       sourcesTitle: "Sources consultées",
       thinkingLabel: "L'agent assemble votre itinéraire...",
+      workingLabel: "En cours",
+      thinkingDoneLabel: "Réflexion terminée",
+      thinkingFailedLabel: "Réflexion interrompue",
+      seeMoreLabel: "Voir plus",
+      seeLessLabel: "Voir moins",
       statusDone: "Terminé",
       statusRunning: "En cours",
       statusPending: "À venir",
@@ -245,10 +255,10 @@ export const dictionaries: Record<Locale, Dictionary> = {
         changeDuration: "Changer la durée",
       },
       chatPlaceholder: "Posez une question...",
-      transportSummary: "Transport : à pied · env. 15 min au total",
       totalLabel: "Total",
       freeLabel: "Gratuit",
-      fixtureBadge: "Mode démonstration — données d'exemple",
+      unconfirmedLabel: "Non confirmée",
+      latestMessageLabel: "Dernier message",
       tabs: {
         plan: "Programme",
         map: "Carte",
@@ -361,6 +371,11 @@ export const dictionaries: Record<Locale, Dictionary> = {
       webSearchTitle: "البحث في الويب خدام",
       sourcesTitle: "المصادر اللي تراجعو",
       thinkingLabel: "الوكيل كيجمع ليك المسار...",
+      workingLabel: "خدام",
+      thinkingDoneLabel: "سالينا التفكير",
+      thinkingFailedLabel: "توقف التخطيط",
+      seeMoreLabel: "شوف أكثر",
+      seeLessLabel: "أقل",
       statusDone: "كمل",
       statusRunning: "خدام",
       statusPending: "جاي",
@@ -376,10 +391,10 @@ export const dictionaries: Record<Locale, Dictionary> = {
         changeDuration: "بدل المدة",
       },
       chatPlaceholder: "سولني ولا بدل شي حاجة...",
-      transportSummary: "التنقل: على الرجلين · تقريباً 15 دقيقة",
       totalLabel: "المجموع",
       freeLabel: "فابور",
-      fixtureBadge: "وضع العرض — بيانات تجريبية",
+      unconfirmedLabel: "غير مؤكدة",
+      latestMessageLabel: "آخر رسالة",
       tabs: {
         plan: "البرنامج",
         map: "الخريطة",

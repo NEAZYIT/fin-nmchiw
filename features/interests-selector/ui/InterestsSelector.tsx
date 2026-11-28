@@ -64,8 +64,16 @@ export function InterestsSelector() {
     updateDraft({ interests: ["restaurants", "walks", "sunset"] });
   };
 
-  const durationHours = Math.round(draft.durationMinutes / 60);
-  const perPersonMad = centimesToMad(draft.budgetPerPersonCentimes);
+  const durationLabel =
+    draft.durationMinutes > 0
+      ? draft.durationMinutes % 60 === 0
+        ? `${draft.durationMinutes / 60}h`
+        : `${Math.floor(draft.durationMinutes / 60)}h${String(draft.durationMinutes % 60).padStart(2, "0")}`
+      : "—";
+  const perPersonMad =
+    draft.budgetPerPersonCentimes !== null
+      ? centimesToMad(draft.budgetPerPersonCentimes)
+      : null;
 
   return (
     <div className="space-y-5">
@@ -103,7 +111,7 @@ export function InterestsSelector() {
                   type="button"
                   onClick={() => toggleInterest(item.id)}
                   aria-pressed={active}
-                  className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-left cursor-pointer"
+                  className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-start cursor-pointer"
                 >
                   <Icon
                     className={cn(
@@ -115,7 +123,7 @@ export function InterestsSelector() {
                     {label}
                   </span>
                   {active && (
-                    <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                    <span className="absolute -end-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
                       <Check className="h-3 w-3" strokeWidth={3} />
                     </span>
                   )}
@@ -146,15 +154,17 @@ export function InterestsSelector() {
 
       {/* Compact Recap Bar */}
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 rounded-2xl bg-selected px-4 py-3 text-[13px] font-medium text-foreground">
-        <span>{draft.city?.name ?? "Maroc"}</span>
+        <span>{draft.city?.name ?? "—"}</span>
         <span className="text-muted">•</span>
         <span>{dict.participantsStep.groups[draft.group]}</span>
         <span className="text-muted">•</span>
         <span>{draft.people} pers.</span>
         <span className="text-muted">•</span>
-        <span>{durationHours}h</span>
+        <span>{durationLabel}</span>
         <span className="text-muted">•</span>
-        <span className="font-semibold text-accent">{perPersonMad} DH / pers.</span>
+        <span className="font-semibold text-accent">
+          {perPersonMad !== null ? `${perPersonMad} DH / pers.` : "—"}
+        </span>
       </div>
     </div>
   );

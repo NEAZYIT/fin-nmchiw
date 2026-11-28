@@ -54,7 +54,7 @@ export function CurveDrawer({
             animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
             exit={{ opacity: 0, filter: "blur(8px)", y: 20 }}
             transition={{ type: "spring", stiffness: 330, damping: 34 }}
-            className="fixed inset-x-3 bottom-3 z-50 max-h-[85dvh] overflow-y-auto overscroll-contain rounded-[28px] border border-border/80 bg-background px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl [scrollbar-width:none] sm:start-auto sm:end-4 sm:top-20 sm:bottom-4 sm:w-[min(420px,calc(100%-2rem))] sm:max-h-none sm:p-6"
+            className="fixed inset-x-3 bottom-3 z-50 max-h-[85dvh] overflow-y-auto overscroll-contain touch-pan-y rounded-[28px] border border-border/80 bg-background px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 sm:start-auto sm:end-4 sm:top-20 sm:bottom-4 sm:w-[min(420px,calc(100%-2rem))] sm:max-h-none sm:p-6"
           >
             <div className="mx-auto mb-4 h-1.5 w-12 rounded-full bg-border sm:hidden" />
             {children}

@@ -1,20 +1,26 @@
 "use client";
 
 import {
+  ChevronDown,
   Clock,
   ExternalLink,
   Globe,
   MapPin,
   RefreshCw,
+  ShieldCheck,
   Tag,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { Place, Source } from "@/entities/outing";
 import { dictionaries } from "@/shared/i18n";
 import { centimesToMad } from "@/shared/lib/money";
 import { useOutingStore } from "@/shared/store";
 import { Button, CurveDrawer } from "@/shared/ui";
+import {
+  type CarouselPhotoItem,
+  PhotoCarousel,
+} from "@/shared/ui/photo-carousel";
 
 interface PlaceDetailSheetProps {
   place: Place | null;
@@ -22,6 +28,20 @@ interface PlaceDetailSheetProps {
   onClose: () => void;
   onFocusMap: (placeId: string) => void;
   onFindAlternative: (place: Place) => void;
+}
+
+function formatCheckedAt(checkedAt: string, locale: "fr" | "darija"): string {
+  const parsed = new Date(checkedAt);
+  if (Number.isNaN(parsed.getTime())) return checkedAt;
+  try {
+    return new Intl.DateTimeFormat(locale === "darija" ? "ar-MA" : "fr-MA", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Africa/Casablanca",
+    }).format(parsed);
+  } catch {
+    return checkedAt;
+  }
 }
 
 export function PlaceDetailSheet({
@@ -33,27 +53,47 @@ export function PlaceDetailSheet({
 }: PlaceDetailSheetProps) {
   const locale = useOutingStore((s) => s.locale);
   const dict = dictionaries[locale];
-  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
 
   const placeSources = useMemo(() => {
-    if (!place) return [];
+    if (!place || place.sourceIds.length === 0) return [];
+    const allowedIds = new Set(place.sourceIds);
     const seenIds = new Set<string>();
     const seenUrls = new Set<string>();
     const deduped: Source[] = [];
+
     for (const src of sources) {
-      if (!place.sourceIds.includes(src.id)) continue;
+      if (!allowedIds.has(src.id)) continue;
       const normalizedUrl = src.url.trim().toLowerCase();
       if (seenIds.has(src.id) || seenUrls.has(normalizedUrl)) continue;
       seenIds.add(src.id);
       seenUrls.add(normalizedUrl);
       deduped.push(src);
     }
+
     return deduped;
   }, [place, sources]);
 
-  const showHeroImage = Boolean(
-    place?.imageUrl && failedImageUrl !== place.imageUrl
-  );
+  const carouselPhotos = useMemo<CarouselPhotoItem[]>(() => {
+    if (!place) return [];
+    if (place.images && place.images.length > 0) {
+      return place.images.map((item) => ({
+        url: item.url,
+        name: item.placeName ?? place.name,
+        city: item.city,
+        attribution: item.attribution,
+      }));
+    }
+    if (place.imageUrl) {
+      return [
+        {
+          url: place.imageUrl,
+          name: place.name,
+          attribution: place.imageAttribution,
+        },
+      ];
+    }
+    return [];
+  }, [place]);
 
   const formatPrice = (target: Place) => {
     const min = target.cost.minCentimes;
@@ -67,49 +107,32 @@ export function PlaceDetailSheet({
     }
     if (max !== null) return `${centimesToMad(max)} ${unit}`;
     if (min !== null) return `${centimesToMad(min)} ${unit}`;
-    return dict.common.unknown;
+    return dict.workspacePage.unconfirmedLabel;
   };
 
   return (
     <CurveDrawer
       open={Boolean(place)}
       onClose={onClose}
-      ariaLabel={place?.name ?? "Détails du lieu"}
+      ariaLabel={place?.name ?? (locale === "darija" ? "تفاصيل البلاصة" : "Détails du lieu")}
     >
       {place && (
-        <div>
-          {showHeroImage && place.imageUrl && (
-            <div className="relative mb-4 h-44 w-full overflow-hidden rounded-2xl border border-border/80 bg-surface sm:h-48">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={place.imageUrl}
-                alt={place.name}
-                loading="lazy"
-                onError={() => setFailedImageUrl(place.imageUrl)}
-                className="h-full w-full object-cover"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/20"
-              />
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Fermer"
-                className="absolute top-2.5 ltr:right-2.5 rtl:left-2.5 flex h-9 w-9 items-center justify-center rounded-full border border-border/70 bg-background/85 text-foreground shadow-sm backdrop-blur-md transition-colors hover:bg-selected cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-              {place.imageAttribution && (
-                <span className="pointer-events-none absolute bottom-2 ltr:right-2.5 rtl:left-2.5 max-w-[80%] truncate rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-xs">
-                  {place.imageAttribution}
-                </span>
-              )}
-            </div>
-          )}
+        <div dir={dict.dir}>
+          <PhotoCarousel
+            key={place.id}
+            photos={carouselPhotos}
+            variant="place"
+            dir={dict.dir}
+            emptyLabel={
+              locale === "darija"
+                ? "ما كايناش صورة متوفرة لهاد البلاصة"
+                : "Aucune photo vérifiée disponible"
+            }
+            className="mb-4"
+          />
 
           <div className="flex items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <span className="inline-flex items-center rounded-full bg-selected px-3 py-1 text-xs font-semibold text-accent">
                 {place.category}
               </span>
@@ -118,16 +141,14 @@ export function PlaceDetailSheet({
               </h2>
             </div>
 
-            {!showHeroImage && (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Fermer"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={locale === "darija" ? "سد" : "Fermer"}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:bg-selected cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <p className="mt-3 text-[15px] leading-relaxed text-muted">
@@ -146,7 +167,7 @@ export function PlaceDetailSheet({
           <div className="mt-4 space-y-2.5 text-sm">
             <div className="flex items-start gap-3 rounded-2xl border border-border bg-surface/60 p-3">
               <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-              <div>
+              <div className="min-w-0">
                 <p className="font-semibold text-foreground">
                   {place.address ?? dict.common.unknown}
                 </p>
@@ -178,35 +199,54 @@ export function PlaceDetailSheet({
                     {locale === "darija" ? "أوقات الفتح" : "Horaires"}
                   </p>
                   <p className="truncate font-semibold text-foreground">
-                    {place.openingHours ?? dict.common.unknown}
+                    {place.openingHours ?? dict.workspacePage.unconfirmedLabel}
                   </p>
                 </div>
               </div>
             </div>
+
+            {place.checkedAt && (
+              <div className="flex items-center gap-2.5 rounded-2xl border border-border bg-surface/60 px-3 py-2.5 text-xs text-muted">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-accent" />
+                <span>
+                  {locale === "darija" ? "تأكدت فـ" : "Vérifié le"}{" "}
+                  <strong className="font-medium text-foreground">
+                    {formatCheckedAt(place.checkedAt, locale)}
+                  </strong>
+                </span>
+              </div>
+            )}
           </div>
 
-          {/* Sources */}
+          {/* Place-linked Sources Only */}
           {placeSources.length > 0 && (
-            <div className="mt-5 space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                {locale === "darija" ? "المصادر" : "Sources"}
-              </p>
-              {placeSources.map((src, idx) => (
-                <a
-                  key={`${src.id}-${idx}`}
-                  href={src.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface/60 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-accent/40"
-                >
-                  <span className="inline-flex items-center gap-2 truncate">
-                    <Globe className="h-3.5 w-3.5 shrink-0 text-accent" />
-                    <span className="truncate">{src.title}</span>
-                  </span>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted" />
-                </a>
-              ))}
-            </div>
+            <details className="group mt-5 rounded-2xl border border-border bg-surface/50 px-3.5 py-2.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-muted marker:content-none">
+                <span>
+                  {locale === "darija"
+                    ? `المصادر (${placeSources.length})`
+                    : `Sources (${placeSources.length})`}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-open:rotate-180" />
+              </summary>
+              <div className="mt-2.5 space-y-2">
+                {placeSources.map((src, idx) => (
+                  <a
+                    key={`${src.id}-${idx}`}
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background/80 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-accent/40"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      <span className="truncate">{src.title}</span>
+                    </span>
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted" />
+                  </a>
+                ))}
+              </div>
+            </details>
           )}
 
           {/* Actions */}

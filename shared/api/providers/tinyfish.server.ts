@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { getServerEnv } from "@/shared/config/env.server";
+import { OUTING_CONFIG } from "@/shared/config/outing-config";
 
 const TinyFishSearchItemSchema = z.object({
   title: z.string().default(""),
@@ -56,6 +57,7 @@ export async function searchTinyFish(params: {
   location?: string;
   language?: string;
   limit?: number;
+  signal?: AbortSignal;
 }): Promise<TinyFishSearchResult[]> {
   const env = getServerEnv();
   const url = new URL(env.TINYFISH_SEARCH_URL);
@@ -63,13 +65,16 @@ export async function searchTinyFish(params: {
   if (params.location) url.searchParams.set("location", params.location);
   if (params.language) url.searchParams.set("language", params.language);
 
+  const timeoutSignal = AbortSignal.timeout(OUTING_CONFIG.timeouts.searchMs);
   const response = await fetch(url.toString(), {
     method: "GET",
     headers: {
       "X-API-Key": env.TINYFISH_API_KEY,
       Accept: "application/json",
     },
-    signal: AbortSignal.timeout(15000),
+    signal: params.signal
+      ? AbortSignal.any([params.signal, timeoutSignal])
+      : timeoutSignal,
   });
 
   if (!response.ok) {
@@ -114,13 +119,17 @@ export async function searchTinyFish(params: {
 /**
  * Fetches and extracts clean content from public URLs via TinyFish Fetch API.
  */
-export async function fetchTinyFish(urls: string[]): Promise<TinyFishFetchResult[]> {
+export async function fetchTinyFish(
+  urls: string[],
+  signal?: AbortSignal
+): Promise<TinyFishFetchResult[]> {
   const env = getServerEnv();
   const safeUrls = urls.filter(isSafePublicUrl).slice(0, 5);
   if (safeUrls.length === 0) {
     throw new Error("No valid public URLs provided for TinyFish Fetch");
   }
 
+  const timeoutSignal = AbortSignal.timeout(OUTING_CONFIG.timeouts.fetchMs);
   const response = await fetch(env.TINYFISH_FETCH_URL, {
     method: "POST",
     headers: {
@@ -129,7 +138,7 @@ export async function fetchTinyFish(urls: string[]): Promise<TinyFishFetchResult
       Accept: "application/json",
     },
     body: JSON.stringify({ urls: safeUrls }),
-    signal: AbortSignal.timeout(20000),
+    signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
   });
 
   if (!response.ok) {

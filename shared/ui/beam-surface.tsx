@@ -9,6 +9,7 @@ interface BeamSurfaceProps {
   className?: string;
   innerClassName?: string;
   active?: boolean;
+  showBeam?: boolean;
   rounded?: "full" | "2xl";
 }
 
@@ -22,6 +23,7 @@ export function BeamSurface({
   className,
   innerClassName,
   active = false,
+  showBeam = true,
   rounded = "2xl",
 }: BeamSurfaceProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -47,8 +49,8 @@ export function BeamSurface({
   return (
     <div
       ref={ref}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={() => setPos((prev) => ({ ...prev, hovered: false }))}
+      onMouseMove={showBeam ? handleMouseMove : undefined}
+      onMouseLeave={showBeam ? () => setPos((prev) => ({ ...prev, hovered: false })) : undefined}
       className={cn(
         "relative p-[3px] border transition-colors duration-200 backdrop-blur-md select-none",
         outerRadius,
@@ -59,7 +61,7 @@ export function BeamSurface({
       )}
     >
       {/* Cursor-following border beam */}
-      <div
+      {showBeam && <div
         aria-hidden="true"
         className={cn(
           "pointer-events-none absolute inset-0 transition-opacity duration-200",
@@ -74,7 +76,7 @@ export function BeamSurface({
           maskComposite: "exclude",
           padding: "1.5px",
         }}
-      />
+      />}
 
       {/* Inner stronger border + glass content */}
       <div

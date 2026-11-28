@@ -19,13 +19,13 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { OUTING_CONFIG } from "@/shared/config/outing-config";
 import { dictionaries } from "@/shared/i18n";
 import { cn } from "@/shared/lib/cn";
 import {
   getCasablancaNow,
   isSlotInPastForDate,
   resolveDayPresetDate,
-  SLOT_START_TIMES,
   type DayPreset,
   type SlotPreset,
 } from "@/shared/lib/time";
@@ -45,22 +45,21 @@ const SLOT_OPTIONS: Array<{ id: SlotPreset; icon: typeof Sun }> = [
   { id: "evening", icon: Moon },
 ];
 
-const DURATION_OPTIONS: Array<{
-  minutes: number;
-  key: "h2" | "h4" | "halfDay" | "fullDay";
-}> = [
-  { minutes: 120, key: "h2" },
-  { minutes: 240, key: "h4" },
-  { minutes: 360, key: "halfDay" },
-  { minutes: 480, key: "fullDay" },
-];
+const DURATION_OPTIONS = OUTING_CONFIG.duration.presets;
+const MAX_DURATION_MINUTES = OUTING_CONFIG.duration.maxMinutes;
+const SLOT_CONFIG = OUTING_CONFIG.schedule.slots;
 
 const WEEKDAYS_FR = ["Lu", "Ma", "Me", "Je", "Ve", "Sa", "Di"] as const;
 const WEEKDAYS_DARIJA = ["إث", "ثل", "أر", "خم", "جم", "سب", "أح"] as const;
 
-const MIN_TIMER_MINUTES = 8 * 60;
-const MAX_TIMER_MINUTES = 23 * 60 + 30;
-const TIMER_HOURS = Array.from({ length: 16 }, (_, idx) => idx + 8);
+const MIN_TIMER_MINUTES = OUTING_CONFIG.schedule.minHourMinutes;
+const MAX_TIMER_MINUTES = OUTING_CONFIG.schedule.maxHourMinutes;
+const MIN_TIMER_HOUR = Math.floor(MIN_TIMER_MINUTES / 60);
+const MAX_TIMER_HOUR = Math.floor(MAX_TIMER_MINUTES / 60);
+const TIMER_HOURS = Array.from(
+  { length: MAX_TIMER_HOUR - MIN_TIMER_HOUR + 1 },
+  (_, idx) => idx + MIN_TIMER_HOUR
+);
 const TIMER_MINUTES = [0, 15, 30, 45] as const;
 
 function parseIsoYearMonth(iso: string, fallbackIso: string): {
@@ -122,12 +121,15 @@ function parseStartTime(value: string): {
   hour: number;
   minute: number;
   totalMinutes: number;
-} {
+} | null {
+  if (!/^\d{2}:\d{2}$/.test(value)) {
+    return null;
+  }
   const [hStr, mStr] = value.split(":");
   const h = Number.parseInt(hStr ?? "", 10);
   const m = Number.parseInt(mStr ?? "", 10);
   if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || h > 23 || m < 0 || m > 59) {
-    return { hour: 15, minute: 0, totalMinutes: 15 * 60 };
+    return null;
   }
   const clamped = Math.min(
     MAX_TIMER_MINUTES,
@@ -150,6 +152,14 @@ function formatTimeHHMM(totalMinutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
+function formatDurationSummary(minutes: number): string {
+  if (minutes <= 0) return "—";
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}h` : `${h}h${String(m).padStart(2, "0")}`;
+}
+
 export function ScheduleSelector() {
   const locale = useOutingStore((s) => s.locale);
   const date = useOutingStore((s) => s.draft.date);
@@ -158,7 +168,7 @@ export function ScheduleSelector() {
   const updateDraft = useOutingStore((s) => s.updateDraft);
 
   const [mode, setMode] = useState<"auto" | "manual">("auto");
-  const [selectedPreset, setSelectedPreset] = useState<DayPreset>("today");
+  const [selectedPreset, setSelectedPreset] = useState<DayPreset | null>(null);
   const [dayPickerOpen, setDayPickerOpen] = useState(false);
   const [timerOpen, setTimerOpen] = useState(false);
   const [editingDuration, setEditingDuration] = useState(false);
@@ -172,17 +182,42 @@ export function ScheduleSelector() {
   const weekendDate = useMemo(() => resolveDayPresetDate("weekend"), []);
   const minDate = useMemo(() => getCasablancaNow().date, []);
 
-  const activeDate = date || todayDate;
+  const dayDateMap = useMemo<Record<DayPreset, string>>(
+    () => ({
+      today: todayDate,
+      tomorrow: tomorrowDate,
+      weekend: weekendDate,
+    }),
+    [todayDate, tomorrowDate, weekendDate]
+  );
+
+  const activePreset: DayPreset | null = useMemo(() => {
+    if (!date) return null;
+    if (selectedPreset && dayDateMap[selectedPreset] === date) {
+      return selectedPreset;
+    }
+    return DAY_OPTIONS.find((opt) => dayDateMap[opt.id] === date)?.id ?? null;
+  }, [date, selectedPreset, dayDateMap]);
+
+  const activeDate = date || "";
   const [calendarMonth, setCalendarMonth] = useState<{
     year: number;
     month: number;
-  }>(() => parseIsoYearMonth(activeDate, minDate));
+  }>(() => parseIsoYearMonth(activeDate || minDate, minDate));
 
   const activeDayLabel = useMemo(
-    () => formatDayLabel(activeDate, locale),
+    () =>
+      activeDate
+        ? formatDayLabel(activeDate, locale)
+        : locale === "darija"
+          ? "ختار النهار"
+          : "Choisir",
     [activeDate, locale]
   );
-  const currentHours = Math.max(1, Math.round(durationMinutes / 60));
+  const hasDuration = durationMinutes > 0;
+  const currentHours = hasDuration
+    ? Math.max(1, Math.round(durationMinutes / 60))
+    : null;
 
   const minYearMonth = useMemo(
     () => parseIsoYearMonth(minDate, minDate),
@@ -201,54 +236,41 @@ export function ScheduleSelector() {
   const parsedTime = useMemo(() => parseStartTime(startTime), [startTime]);
 
   useEffect(() => {
-    if (!date) {
-      const defaultDate = isSlotInPastForDate(todayDate, "afternoon")
-        ? tomorrowDate
-        : todayDate;
-      updateDraft({ date: defaultDate, startTime: SLOT_START_TIMES.afternoon.time });
-    }
-  }, [date, todayDate, tomorrowDate, updateDraft]);
-
-  useEffect(() => {
     if (editingDuration && durationInputRef.current) {
       durationInputRef.current.focus();
       durationInputRef.current.select();
     }
   }, [editingDuration]);
 
-  const dayDateMap: Record<DayPreset, string> = {
-    today: todayDate,
-    tomorrow: tomorrowDate,
-    weekend: weekendDate,
+  const selectDateWithTimeCheck = (nextDate: string) => {
+    if (!startTime) {
+      updateDraft({ date: nextDate });
+      return;
+    }
+    const currentSlot = (Object.keys(SLOT_CONFIG) as SlotPreset[]).find(
+      (k) => SLOT_CONFIG[k].time === startTime
+    );
+    if (currentSlot && isSlotInPastForDate(nextDate, currentSlot)) {
+      updateDraft({ date: nextDate, startTime: "" });
+      return;
+    }
+    const parsed = parseStartTime(startTime);
+    if (parsed && nextDate === todayDate) {
+      const now = getCasablancaNow();
+      if (
+        parsed.totalMinutes <=
+        now.minutesSinceMidnight + OUTING_CONFIG.schedule.slotLeadBufferMinutes
+      ) {
+        updateDraft({ date: nextDate, startTime: "" });
+        return;
+      }
+    }
+    updateDraft({ date: nextDate });
   };
 
   const handleSelectDay = (preset: DayPreset) => {
     setSelectedPreset(preset);
-    const nextDate = dayDateMap[preset];
-    const currentSlot =
-      (Object.keys(SLOT_START_TIMES) as SlotPreset[]).find(
-        (k) => SLOT_START_TIMES[k].time === startTime
-      ) ?? "afternoon";
-
-    if (isSlotInPastForDate(nextDate, currentSlot)) {
-      const nextValidSlot = (Object.keys(SLOT_START_TIMES) as SlotPreset[]).find(
-        (k) => !isSlotInPastForDate(nextDate, k)
-      );
-      if (nextValidSlot) {
-        updateDraft({
-          date: nextDate,
-          startTime: SLOT_START_TIMES[nextValidSlot].time,
-        });
-        return;
-      }
-      updateDraft({
-        date: tomorrowDate,
-        startTime: SLOT_START_TIMES.afternoon.time,
-      });
-      return;
-    }
-
-    updateDraft({ date: nextDate });
+    selectDateWithTimeCheck(dayDateMap[preset]);
   };
 
   const shiftCalendarMonth = (delta: number) => {
@@ -265,7 +287,7 @@ export function ScheduleSelector() {
     const hrs = Number.parseInt(durationDraft, 10);
     if (!Number.isNaN(hrs)) {
       updateDraft({
-        durationMinutes: Math.min(720, Math.max(60, hrs * 60)),
+        durationMinutes: Math.min(MAX_DURATION_MINUTES, Math.max(60, hrs * 60)),
       });
     }
     setEditingDuration(false);
@@ -331,14 +353,14 @@ export function ScheduleSelector() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {DAY_OPTIONS.map((item) => {
                 const Icon = item.icon;
-                const active = selectedPreset === item.id;
+                const active = Boolean(date) && activePreset === item.id;
                 return (
                   <BeamSurface key={item.id} active={active} rounded="2xl" className="group">
                     <button
                       type="button"
                       onClick={() => handleSelectDay(item.id)}
                       aria-pressed={active}
-                      className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-left cursor-pointer"
+                      className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-start cursor-pointer"
                     >
                       <Icon
                         className={cn(
@@ -350,7 +372,7 @@ export function ScheduleSelector() {
                         {dict.scheduleStep.days[item.id]}
                       </span>
                       {active && (
-                        <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                        <span className="absolute -end-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
                           <Check className="h-3 w-3" strokeWidth={3} />
                         </span>
                       )}
@@ -364,9 +386,9 @@ export function ScheduleSelector() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               {SLOT_OPTIONS.map((item) => {
                 const Icon = item.icon;
-                const slotTime = SLOT_START_TIMES[item.id].time;
-                const disabled = isSlotInPastForDate(activeDate, item.id);
-                const active = startTime === slotTime && !disabled;
+                const slotTime = SLOT_CONFIG[item.id].time;
+                const disabled = Boolean(date) && isSlotInPastForDate(date, item.id);
+                const active = Boolean(startTime) && startTime === slotTime && !disabled;
                 return (
                   <BeamSurface
                     key={item.id}
@@ -380,7 +402,7 @@ export function ScheduleSelector() {
                       title={disabled ? dict.scheduleStep.pastSlotHint : undefined}
                       onClick={() => updateDraft({ startTime: slotTime })}
                       aria-pressed={active}
-                      className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-left cursor-pointer disabled:cursor-not-allowed"
+                      className="relative flex min-h-[54px] w-full items-center gap-2.5 rounded-[15px] px-3.5 py-2 text-start cursor-pointer disabled:cursor-not-allowed"
                     >
                       <Icon
                         className={cn(
@@ -392,7 +414,7 @@ export function ScheduleSelector() {
                         {dict.scheduleStep.slots[item.id]}
                       </span>
                       {active && (
-                        <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                        <span className="absolute -end-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
                           <Check className="h-3 w-3" strokeWidth={3} />
                         </span>
                       )}
@@ -405,7 +427,7 @@ export function ScheduleSelector() {
             {/* Row 3: Duration */}
             <div className="grid grid-cols-2 gap-3">
               {DURATION_OPTIONS.map((item) => {
-                const active = durationMinutes === item.minutes;
+                const active = durationMinutes > 0 && durationMinutes === item.minutes;
                 return (
                   <BeamSurface key={item.key} active={active} rounded="2xl" className="group">
                     <button
@@ -424,7 +446,7 @@ export function ScheduleSelector() {
                         {dict.scheduleStep.durations[item.key]}
                       </span>
                       {active && (
-                        <span className="absolute -right-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
+                        <span className="absolute -end-2 -top-2 flex h-5.5 w-5.5 items-center justify-center rounded-full bg-accent text-white shadow-sm">
                           <Check className="h-3 w-3" strokeWidth={3} />
                         </span>
                       )}
@@ -452,14 +474,14 @@ export function ScheduleSelector() {
                     setDayPickerOpen((prev) => {
                       const next = !prev;
                       if (next) {
-                        setCalendarMonth(parseIsoYearMonth(activeDate, minDate));
+                        setCalendarMonth(parseIsoYearMonth(activeDate || minDate, minDate));
                       }
                       return next;
                     });
                     setTimerOpen(false);
                   }}
                   aria-expanded={dayPickerOpen}
-                  className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
+                  className="flex w-full items-center justify-between gap-3 text-start cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5">
                     <Calendar className="h-4.5 w-4.5 text-accent" />
@@ -552,7 +574,7 @@ export function ScheduleSelector() {
 
                               const isPast = cell.iso < minDate;
                               const isToday = cell.iso === minDate;
-                              const isSelected = cell.iso === activeDate;
+                              const isSelected = Boolean(date) && cell.iso === date;
 
                               return (
                                 <button
@@ -563,7 +585,8 @@ export function ScheduleSelector() {
                                   aria-current={isToday ? "date" : undefined}
                                   aria-label={formatDayLabel(cell.iso, locale)}
                                   onClick={() => {
-                                    updateDraft({ date: cell.iso });
+                                    setSelectedPreset(null);
+                                    selectDateWithTimeCheck(cell.iso);
                                     setDayPickerOpen(false);
                                   }}
                                   className={cn(
@@ -605,7 +628,7 @@ export function ScheduleSelector() {
                       setDayPickerOpen(false);
                     }}
                     aria-expanded={timerOpen}
-                    className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
+                    className="flex w-full items-center justify-between gap-3 text-start cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
                       <Clock className="h-4.5 w-4.5 text-accent" />
@@ -615,7 +638,7 @@ export function ScheduleSelector() {
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="rounded-full bg-selected px-3 py-1 text-sm font-bold tabular-nums text-accent">
-                        {startTime}
+                        {startTime || (locale === "darija" ? "ختار الوقت" : "Choisir")}
                       </span>
                       <ChevronDown
                         className={cn(
@@ -640,8 +663,9 @@ export function ScheduleSelector() {
                           <div className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface/80 p-1.5 dark:bg-[#141412]/90">
                             <button
                               type="button"
-                              disabled={parsedTime.totalMinutes <= MIN_TIMER_MINUTES}
+                              disabled={!parsedTime || parsedTime.totalMinutes <= MIN_TIMER_MINUTES}
                               onClick={() =>
+                                parsedTime &&
                                 updateDraft({
                                   startTime: formatTimeHHMM(
                                     parsedTime.totalMinutes - 15
@@ -655,13 +679,14 @@ export function ScheduleSelector() {
                             </button>
 
                             <span className="text-sm font-bold tabular-nums text-accent">
-                              {formatTimeHHMM(parsedTime.totalMinutes)}
+                              {parsedTime ? formatTimeHHMM(parsedTime.totalMinutes) : "—"}
                             </span>
 
                             <button
                               type="button"
-                              disabled={parsedTime.totalMinutes >= MAX_TIMER_MINUTES}
+                              disabled={!parsedTime || parsedTime.totalMinutes >= MAX_TIMER_MINUTES}
                               onClick={() =>
+                                parsedTime &&
                                 updateDraft({
                                   startTime: formatTimeHHMM(
                                     parsedTime.totalMinutes + 15
@@ -682,17 +707,20 @@ export function ScheduleSelector() {
                             </p>
                             <div className="grid grid-cols-4 gap-1.5">
                               {TIMER_HOURS.map((hour) => {
-                                const active = parsedTime.hour === hour;
+                                const active = parsedTime !== null && parsedTime.hour === hour;
                                 return (
                                   <button
                                     key={hour}
                                     type="button"
                                     aria-pressed={active}
                                     onClick={() => {
+                                      const baseMinute = parsedTime?.minute ?? 0;
+                                      const maxLastHourMinute = MAX_TIMER_MINUTES % 60;
                                       const clampedMinute =
-                                        hour === 23 && parsedTime.minute > 30
-                                          ? 30
-                                          : parsedTime.minute;
+                                        hour === MAX_TIMER_HOUR &&
+                                        baseMinute > maxLastHourMinute
+                                          ? maxLastHourMinute
+                                          : baseMinute;
                                       updateDraft({
                                         startTime: formatTimeHHMM(
                                           hour * 60 + clampedMinute
@@ -720,12 +748,16 @@ export function ScheduleSelector() {
                             </p>
                             <div className="grid grid-cols-4 gap-1.5">
                               {TIMER_MINUTES.map((minute) => {
-                                const candidateTotal = parsedTime.hour * 60 + minute;
+                                const candidateTotal =
+                                  (parsedTime?.hour ?? MIN_TIMER_HOUR) * 60 + minute;
                                 const disabled =
+                                  parsedTime === null ||
                                   candidateTotal < MIN_TIMER_MINUTES ||
                                   candidateTotal > MAX_TIMER_MINUTES;
                                 const active =
-                                  parsedTime.minute === minute && !disabled;
+                                  parsedTime !== null &&
+                                  parsedTime.minute === minute &&
+                                  !disabled;
 
                                 return (
                                   <button
@@ -764,11 +796,12 @@ export function ScheduleSelector() {
                   onWheel={(e) => {
                     if (editingDuration) return;
                     e.preventDefault();
+                    const base = durationMinutes > 0 ? durationMinutes : 0;
                     const delta = e.deltaY < 0 ? 60 : -60;
                     updateDraft({
                       durationMinutes: Math.min(
-                        720,
-                        Math.max(60, durationMinutes + delta)
+                        MAX_DURATION_MINUTES,
+                        Math.max(60, base + delta)
                       ),
                     });
                   }}
@@ -784,9 +817,9 @@ export function ScheduleSelector() {
                     const pointerId = e.pointerId;
                     const startY = e.clientY;
                     const startX = e.clientX;
-                    const initial = durationMinutes;
+                    const initial = durationMinutes > 0 ? durationMinutes : 60;
                     let isDragging = false;
-                    let lastApplied = initial;
+                    let lastApplied = durationMinutes;
 
                     const onMove = (ev: PointerEvent) => {
                       if (ev.pointerId !== pointerId) return;
@@ -802,10 +835,11 @@ export function ScheduleSelector() {
                         }
                       }
                       const deltaPx = Math.abs(dy) >= Math.abs(dx) ? dy : dx;
-                      const diff = Math.round(deltaPx / 24) * 60;
+                      const steps = Math.round(deltaPx / 24);
+                      if (steps === 0 && durationMinutes <= 0) return;
                       const nextMinutes = Math.min(
-                        720,
-                        Math.max(60, initial + diff)
+                        MAX_DURATION_MINUTES,
+                        Math.max(60, initial + steps * 60)
                       );
                       if (nextMinutes !== lastApplied) {
                         lastApplied = nextMinutes;
@@ -841,7 +875,7 @@ export function ScheduleSelector() {
                     <button
                       type="button"
                       aria-label="Moins"
-                      disabled={currentHours <= 1}
+                      disabled={currentHours === null || currentHours <= 1}
                       onClick={() =>
                         updateDraft({
                           durationMinutes: Math.max(60, durationMinutes - 60),
@@ -856,7 +890,7 @@ export function ScheduleSelector() {
                       onDoubleClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setDurationDraft(String(currentHours));
+                        setDurationDraft(currentHours !== null ? String(currentHours) : "");
                         setEditingDuration(true);
                       }}
                       title={
@@ -871,7 +905,7 @@ export function ScheduleSelector() {
                           ref={durationInputRef}
                           type="number"
                           min={1}
-                          max={12}
+                          max={MAX_DURATION_MINUTES / 60}
                           autoFocus
                           value={durationDraft}
                           onChange={(e) => setDurationDraft(e.target.value)}
@@ -889,7 +923,7 @@ export function ScheduleSelector() {
                         />
                       ) : (
                         <span className="inline-flex items-baseline gap-1 text-[20px] font-bold text-accent border-b border-dashed border-transparent group-hover:border-accent/45">
-                          <RollingNumber value={currentHours} />
+                          {currentHours !== null ? <RollingNumber value={currentHours} /> : <span>—</span>}
                           <Pencil className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-80 self-center" />
                         </span>
                       )}
@@ -899,10 +933,13 @@ export function ScheduleSelector() {
                     <button
                       type="button"
                       aria-label="Plus"
-                      disabled={currentHours >= 12}
+                      disabled={currentHours !== null && currentHours >= MAX_DURATION_MINUTES / 60}
                       onClick={() =>
                         updateDraft({
-                          durationMinutes: Math.min(720, durationMinutes + 60),
+                          durationMinutes: Math.min(
+                            MAX_DURATION_MINUTES,
+                            (durationMinutes > 0 ? durationMinutes : 0) + 60
+                          ),
                         })
                       }
                       className="flex h-8 w-8 items-center justify-center rounded-full bg-surface text-foreground hover:bg-selected disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
@@ -916,6 +953,17 @@ export function ScheduleSelector() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {Boolean(date && startTime && durationMinutes > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-selected px-4 py-3 text-sm">
+          <span className="text-xs font-medium text-muted">
+            {dict.scheduleStep.resolvedLabel}
+          </span>
+          <span className="font-semibold text-foreground">
+            {formatDayLabel(date, locale)} · {startTime} · {formatDurationSummary(durationMinutes)}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

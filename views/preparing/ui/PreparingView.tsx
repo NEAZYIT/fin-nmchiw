@@ -1,87 +1,161 @@
 "use client";
 
-import { AlertCircle, RotateCcw } from "lucide-react";
+import { AlertCircle, ArrowRight, RotateCcw } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ActivityEvent, PlanCommittedPayload, Preferences } from "@/entities/outing";
+import type {
+  ActivityEvent,
+  PlanCommittedPayload,
+  Preferences,
+  ReplyLanguage,
+} from "@/entities/outing";
 import { BoardTaskList } from "@/features/ai-activity";
 import { streamOutingRun } from "@/shared/api/outing-stream";
+import { OUTING_CONFIG } from "@/shared/config/outing-config";
 import { dictionaries } from "@/shared/i18n";
-import { centimesToMad } from "@/shared/lib/money";
-import { resolveDayPresetDate } from "@/shared/lib/time";
-import { useOutingStore } from "@/shared/store";
+import { centimesToMad, madToCentimes } from "@/shared/lib/money";
+import { type OutingDraft, useOutingStore } from "@/shared/store";
 import { Button } from "@/shared/ui";
-import { StreamingText } from "@/shared/ui/streaming-text";
 import { OpenUIHeading, OutingOpenUIRenderer } from "@/shared/ui/openui";
+import { StreamingText } from "@/shared/ui/streaming-text";
 import { Header } from "@/widgets/header";
+
+function getMissingOnboardingStep(draft: OutingDraft): number | null {
+  if (!draft.city?.id || !draft.city?.name) return 1;
+  if (
+    !draft.date ||
+    !draft.startTime ||
+    draft.durationMinutes <= 0 ||
+    draft.durationMinutes < OUTING_CONFIG.duration.minMinutes ||
+    draft.durationMinutes > OUTING_CONFIG.duration.maxMinutes
+  ) {
+    return 3;
+  }
+  if (
+    draft.budgetPerPersonCentimes === null ||
+    draft.budgetPerPersonCentimes < madToCentimes(OUTING_CONFIG.budget.minMad)
+  ) {
+    return 4;
+  }
+  if (draft.interests.length === 0) return 5;
+  return null;
+}
+
+function buildValidatedPreferences(draft: OutingDraft): Preferences | null {
+  if (getMissingOnboardingStep(draft) !== null || !draft.city || draft.budgetPerPersonCentimes === null) {
+    return null;
+  }
+  return {
+    city: draft.city,
+    group: draft.group,
+    people: Math.max(1, draft.people),
+    date: draft.date,
+    startTime: draft.startTime,
+    timeZone: "Africa/Casablanca",
+    durationMinutes: draft.durationMinutes,
+    budgetPerPersonCentimes: draft.budgetPerPersonCentimes,
+    currency: "MAD",
+    interests: draft.interests,
+  };
+}
 
 export function PreparingView() {
   const router = useRouter();
   const locale = useOutingStore((s) => s.locale);
+  const hasHydrated = useOutingStore((s) => s._hasHydrated);
   const draft = useOutingStore((s) => s.draft);
+  const setOnboardingStep = useOutingStore((s) => s.setOnboardingStep);
   const setPlan = useOutingStore((s) => s.setPlan);
   const addMessage = useOutingStore((s) => s.addMessage);
 
   const dict = dictionaries[locale];
-  const cityName = draft.city?.name ?? "Tanger";
+  const missingStep = hasHydrated ? getMissingOnboardingStep(draft) : null;
+
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [text, setText] = useState("");
+  const [textDone, setTextDone] = useState(false);
   const [openui, setOpenui] = useState("");
+  const [startedAt, setStartedAt] = useState<number | undefined>(undefined);
+  const [replyLanguage, setReplyLanguage] = useState<ReplyLanguage | undefined>(undefined);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isRunning, setIsRunning] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
-
-  const buildPreferences = useCallback((): Preferences => {
-    return {
-      city: draft.city ?? { id: "tanger", name: "Tanger", countryCode: "MA" },
-      group: draft.group,
-      people: draft.people,
-      date: draft.date || resolveDayPresetDate("today"),
-      startTime: draft.startTime || "15:00",
-      timeZone: "Africa/Casablanca",
-      durationMinutes: draft.durationMinutes || 240,
-      budgetPerPersonCentimes: draft.budgetPerPersonCentimes || 20000,
-      currency: "MAD",
-      interests:
-        draft.interests.length > 0 ? draft.interests : ["restaurants", "walks"],
-    };
-  }, [draft]);
+  const bufferedOpenUIRef = useRef("");
 
   const startLiveRun = useCallback(async () => {
+    const preferences = buildValidatedPreferences(draft);
+    if (!preferences) return;
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
+    const runStartedAt = Date.now();
+    bufferedOpenUIRef.current = "";
+    setStartedAt(runStartedAt);
+    setReplyLanguage(undefined);
     setErrorMsg(null);
     setIsRunning(true);
     setEvents([]);
     setText("");
+    setTextDone(false);
     setOpenui("");
 
+    let isTextComplete = false;
     let capturedOpenUI = "";
     const trail: ActivityEvent[] = [];
     let committed: PlanCommittedPayload | undefined;
-    const failure = locale === "darija" ? "ما قدرناش نوجدو الخرجة دابا." : "Impossible de préparer la sortie pour le moment.";
+    const failure =
+      locale === "darija"
+        ? "ما قدرناش نوجدو الخرجة دابا."
+        : "Impossible de préparer la sortie pour le moment.";
 
     try {
       await streamOutingRun({
         mode: "generate",
-        preferences: buildPreferences(),
+        preferences,
         locale,
         signal: controller.signal,
         onEvent: (event) => {
+          if (controller.signal.aborted) return;
           if (event.type === "openui.delta") {
             capturedOpenUI = (event.payload as { openui: string }).openui;
-            setOpenui(capturedOpenUI);
+            bufferedOpenUIRef.current = capturedOpenUI;
+            if (isTextComplete) {
+              setOpenui(capturedOpenUI);
+            }
           } else if (event.type === "text.delta") {
             const { delta } = event.payload as { delta: string };
             setText((previous) => previous + delta);
+          } else if (event.type === "text.done") {
+            isTextComplete = true;
+            setTextDone(true);
+            if (bufferedOpenUIRef.current) {
+              setOpenui(bufferedOpenUIRef.current);
+            }
+          } else if (event.type === "plan.preview" || event.type === "conversation.updated") {
+            // Non-trail state updates
           } else if (event.type === "plan.committed") {
             committed = event.payload as PlanCommittedPayload;
+            if (committed.replyLanguage) {
+              setReplyLanguage(committed.replyLanguage);
+            }
+            isTextComplete = true;
+            setTextDone(true);
+            if (bufferedOpenUIRef.current) {
+              setOpenui(bufferedOpenUIRef.current);
+            }
           } else {
             trail.push(event);
             setEvents((previous) => [...previous, event]);
+            if (event.type === "run.completed") {
+              isTextComplete = true;
+              setTextDone(true);
+              if (bufferedOpenUIRef.current) {
+                setOpenui(bufferedOpenUIRef.current);
+              }
+            }
             if (event.type === "run.failed") setErrorMsg(event.label ?? failure);
           }
         },
@@ -92,10 +166,18 @@ export function PreparingView() {
         return;
       }
       setPlan(committed.plan);
-      setText(committed.summary);
+      setText((previous) => previous || committed!.summary);
       addMessage({
-        id: crypto.randomUUID(), role: "assistant", content: committed.summary,
-        openui: capturedOpenUI, activity: trail,
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: committed.summary,
+        openui: capturedOpenUI || undefined,
+        activity: trail,
+        sources: committed.sources,
+        replyLanguage: committed.replyLanguage,
+        runStartedAt,
+        textComplete: true,
+        isStreaming: false,
         createdAt: new Date().toISOString(),
       });
       router.push("/plan");
@@ -104,9 +186,15 @@ export function PreparingView() {
     } finally {
       if (!controller.signal.aborted) setIsRunning(false);
     }
-  }, [addMessage, buildPreferences, locale, router, setPlan]);
+  }, [addMessage, draft, locale, router, setPlan]);
 
   useEffect(() => {
+    if (!hasHydrated) return;
+    if (missingStep !== null) {
+      setOnboardingStep(missingStep);
+      router.replace("/onboarding");
+      return;
+    }
     router.prefetch("/plan");
     const startId = window.setTimeout(() => {
       void startLiveRun();
@@ -115,10 +203,53 @@ export function PreparingView() {
       window.clearTimeout(startId);
       abortRef.current?.abort();
     };
-  }, [router, startLiveRun]);
+  }, [hasHydrated, missingStep, router, setOnboardingStep, startLiveRun]);
 
-  const durationHours = Math.round((draft.durationMinutes || 240) / 60);
-  const budgetMad = centimesToMad(draft.budgetPerPersonCentimes || 20000);
+  if (!hasHydrated) {
+    return (
+      <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
+        <Header />
+        <main className="mx-auto w-full max-w-[1440px] flex-1 space-y-4 px-5 pb-12 pt-4 sm:px-10 lg:px-14">
+          <div className="h-14 w-72 animate-pulse rounded-2xl bg-surface" />
+          <div className="h-44 max-w-3xl animate-pulse rounded-3xl bg-surface" />
+        </main>
+      </div>
+    );
+  }
+
+  if (missingStep !== null || !draft.city || draft.budgetPerPersonCentimes === null) {
+    return (
+      <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
+        <Header />
+        <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-start justify-center gap-4 px-5 py-12">
+          <p className="text-base font-medium text-foreground">
+            {locale === "darija"
+              ? "خاصك تكمل معلومات الخرجة قبل ما نبداو التحضير."
+              : "Veuillez compléter les préférences de votre sortie avant de lancer la préparation."}
+          </p>
+          <Button
+            type="button"
+            onClick={() => {
+              setOnboardingStep(missingStep ?? 1);
+              router.replace("/onboarding");
+            }}
+            className="rounded-full"
+          >
+            <span>{dict.common.next}</span>
+            <ArrowRight className="h-4 w-4 rtl:rotate-180" />
+          </Button>
+        </main>
+      </div>
+    );
+  }
+
+  const cityName = draft.city.name;
+  const durationLabel =
+    draft.durationMinutes >= 60
+      ? `${Math.round((draft.durationMinutes / 60) * 10) / 10}h`
+      : `${draft.durationMinutes} min`;
+  const budgetMad = centimesToMad(draft.budgetPerPersonCentimes);
+  const isThinking = isRunning && !text && !textDone;
 
   return (
     <div dir={dict.dir} className="flex min-h-dvh flex-col bg-background text-foreground">
@@ -144,10 +275,12 @@ export function PreparingView() {
                 {draft.people} pers.
               </span>
               <span className="rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium text-foreground">
-                {durationHours}h
+                {durationLabel}
               </span>
               <span className="rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium text-foreground">
-                {budgetMad} DH / pers.
+                {budgetMad === 0
+                  ? `${budgetMad} DH (${dict.workspacePage.freeLabel})`
+                  : `${budgetMad} DH / pers.`}
               </span>
             </div>
           </div>
@@ -184,9 +317,18 @@ export function PreparingView() {
         )}
 
         <div className="w-full max-w-3xl space-y-4">
-          <BoardTaskList events={events} running={isRunning} waiting={!text} locale={locale} />
-          {text && <StreamingText text={text} isStreaming={isRunning} />}
-          {openui && <OutingOpenUIRenderer response={openui} isStreaming={isRunning} />}
+          <BoardTaskList
+            events={events}
+            running={isThinking}
+            waiting={!text && isRunning}
+            locale={locale}
+            replyLanguage={replyLanguage}
+            startedAt={startedAt}
+          />
+          {text && <StreamingText text={text} isStreaming={isRunning && !textDone} />}
+          {textDone && openui && (
+            <OutingOpenUIRenderer response={openui} isStreaming={isRunning} />
+          )}
         </div>
 
         <div className="mt-6 flex justify-start">

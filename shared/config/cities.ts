@@ -332,3 +332,39 @@ export const MOROCCAN_CITIES: MoroccanCity[] = [
     featured: false,
   },
 ];
+
+function normalizeCityLookup(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Resolves a Moroccan city's [longitude, latitude] center from explicit coordinates or known catalog entries.
+ */
+export function resolveMoroccanCityCenter(
+  city: { id?: string; name: string; center?: [number, number] },
+  fallback: [number, number] = [-5.813, 35.767]
+): [number, number] {
+  if (
+    Array.isArray(city.center) &&
+    city.center.length === 2 &&
+    Number.isFinite(city.center[0]) &&
+    Number.isFinite(city.center[1])
+  ) {
+    return [city.center[0], city.center[1]];
+  }
+  const targetId = city.id?.toLowerCase();
+  const targetName = normalizeCityLookup(city.name);
+  const matched = MOROCCAN_CITIES.find((entry) => {
+    if (targetId && entry.id.toLowerCase() === targetId) return true;
+    if (normalizeCityLookup(entry.name) === targetName) return true;
+    if (normalizeCityLookup(entry.nameDarija) === targetName) return true;
+    return (entry.aliases ?? []).some(
+      (alias) => normalizeCityLookup(alias) === targetName
+    );
+  });
+  return matched ? matched.center : fallback;
+}

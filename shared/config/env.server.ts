@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { OUTING_CONFIG } from "./outing-config";
 
 const ServerEnvSchema = z.object({
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1, "GOOGLE_GENERATIVE_AI_API_KEY is required"),
@@ -14,12 +15,11 @@ const ServerEnvSchema = z.object({
     .url()
     .default("https://api.heigit.org/openrouteservice/v2"),
   GEOCODING_BASE_URL: z.string().url().default("https://api.heigit.org/pelias/v1"),
-  DEMO_MODE: z.enum(["live", "fixture"]).default("live"),
-  MAX_AGENT_STEPS: z.coerce.number().int().positive().default(6),
-  MAX_SEARCH_CALLS_PER_RUN: z.coerce.number().int().positive().default(4),
-  MAX_GEOCODE_CALLS_PER_RUN: z.coerce.number().int().positive().default(8),
-  MAX_ROUTE_CALLS_PER_RUN: z.coerce.number().int().positive().default(2),
-  RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
+  MAX_AGENT_STEPS: z.coerce.number().int().positive().default(OUTING_CONFIG.limits.maxAgentSteps),
+  MAX_SEARCH_CALLS_PER_RUN: z.coerce.number().int().positive().default(OUTING_CONFIG.limits.maxSearchCallsPerRun),
+  MAX_GEOCODE_CALLS_PER_RUN: z.coerce.number().int().positive().default(OUTING_CONFIG.limits.maxGeocodeCallsPerRun),
+  MAX_ROUTE_CALLS_PER_RUN: z.coerce.number().int().positive().default(OUTING_CONFIG.limits.maxRouteCallsPerRun),
+  RUN_TIMEOUT_MS: z.coerce.number().int().positive().default(OUTING_CONFIG.limits.runTimeoutMs),
 });
 
 export type ServerEnv = z.infer<typeof ServerEnvSchema>;
@@ -59,6 +59,5 @@ export function getEnvCapabilities() {
       "https://api.heigit.org/openrouteservice/v2",
     geocodingBaseUrl:
       process.env.GEOCODING_BASE_URL ?? "https://api.heigit.org/pelias/v1",
-    demoMode: process.env.DEMO_MODE ?? "live",
   };
 }

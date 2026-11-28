@@ -15,14 +15,14 @@ interface LiveComposerProps {
 
 const PLACEHOLDERS_FR = [
   "Posez une question ou demandez une modification...",
-  "Finalement, nous n'avons plus que 2 heures...",
-  "Rendre la sortie moins chère (100 DH max)...",
+  "Raccourcir ou ajuster la durée de la sortie...",
+  "Rendre la sortie plus économique...",
   "Ajouter une pause café avec vue sur mer...",
 ];
 
 const PLACEHOLDERS_DARIJA = [
   "سولني ولا بدل شي حاجة في الخرجة...",
-  "بغينا غير ساعتين و 100 درهم للواحد...",
+  "نبدلو المدة ديال الخرجة ولا التوقيت...",
   "زيد لينا شي قهوة فيها منظر على البحر...",
   "بدل لينا المطعم بشي حاجة أرخص...",
 ];
@@ -74,15 +74,15 @@ export function LiveComposer({ locale, isUpdating, onSubmit }: LiveComposerProps
   const suggestions =
     locale === "darija"
       ? [
-          { label: "أرخص شوية (100 درهم)", icon: Coins },
+          { label: "أرخص شوية", icon: Coins },
+          { label: "بدل المدة", icon: Calendar },
           { label: "زيد نشاط آخر", icon: Plus },
-          { label: "قلص المدة لساعتين", icon: Calendar },
           { label: "بلاصة على البحر", icon: Waves },
         ]
       : [
-          { label: "Moins cher (100 DH)", icon: Coins },
+          { label: "Moins cher", icon: Coins },
+          { label: "Changer la durée", icon: Calendar },
           { label: "Ajouter une activité", icon: Plus },
-          { label: "Changer la durée (2h)", icon: Calendar },
           { label: "Option vue mer", icon: Waves },
           { label: "Plus calme", icon: Compass },
         ];
@@ -121,7 +121,7 @@ export function LiveComposer({ locale, isUpdating, onSubmit }: LiveComposerProps
       </AnimatePresence>
 
       {/* Expandable Thin-to-Tall Composer (No Audio Button) */}
-      <BeamSurface rounded={isExpanded ? "2xl" : "full"} active={focused}>
+      <BeamSurface rounded={isExpanded ? "2xl" : "full"} showBeam={false} className="focus-within:border-foreground/45">
         <div
           className={cn(
             "flex items-end gap-2 px-3 transition-all duration-200",

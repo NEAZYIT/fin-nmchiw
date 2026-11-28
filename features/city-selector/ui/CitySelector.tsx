@@ -64,12 +64,33 @@ export function CitySelector() {
     return () => controller.abort();
   }, [request]);
 
-  const select = (city: { id: string; name: string; countryCode: "MA" }) =>
-    setCity(selected?.id === city.id ? null : { id: city.id, name: city.name, countryCode: "MA" });
+  const select = (city: {
+    id: string;
+    name: string;
+    countryCode: "MA";
+    center?: [number, number];
+  }) =>
+    setCity(
+      selected?.id === city.id
+        ? null
+        : {
+            id: city.id,
+            name: city.name,
+            countryCode: "MA",
+            center: city.center,
+          }
+    );
 
-  const custom = normalized.length >= 2 && !current?.exact
-    ? { id: `custom-${normalized.replaceAll(" ", "-")}`, name: query.trim(), countryCode: "MA" as const }
-    : !normalized && selected?.id.startsWith("custom-") ? selected : null;
+  const custom =
+    !loading && !error && normalized.length >= 2 && !current?.exact
+      ? {
+          id: `custom-${normalized.replaceAll(" ", "-")}`,
+          name: query.trim(),
+          countryCode: "MA" as const,
+        }
+      : !normalized && selected?.id.startsWith("custom-")
+        ? selected
+        : null;
 
   return (
     <div className="space-y-5 @container">
@@ -77,7 +98,7 @@ export function CitySelector() {
       <BeamSurface rounded="full">
         <div className="relative">
           <Search aria-hidden="true" className="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-muted" />
-          <Input type="search" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)}
+          <Input type="search" dir="auto" maxLength={100} value={query} onChange={(event) => setQuery(event.target.value)}
             placeholder={dict.cityStep.searchPlaceholder} aria-label={dict.cityStep.searchPlaceholder}
             className="h-13 border-0 bg-transparent ps-11 pe-4 text-base focus-visible:ring-0" />
         </div>

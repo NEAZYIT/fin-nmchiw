@@ -1,56 +1,181 @@
 "use client";
 
-import { ChevronDown, ExternalLink, Globe } from "lucide-react";
+import { AlertCircle, Globe, Search } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
-import { useState } from "react";
-import type { WebSearchStepPayload } from "@/entities/outing";
-import type { Locale } from "@/shared/i18n";
+import type { ReplyLanguage, WebSearchStepPayload } from "@/entities/outing";
+import { getReplyStrings, localeToReplyLanguage, type Locale } from "@/shared/i18n";
+import { cn } from "@/shared/lib/cn";
+import { AnimatedShinyText } from "@/shared/ui/animated-shiny-text";
+import { SourcesDisclosure, TrailBranchConnector } from "@/shared/ui/sources-disclosure";
 
 export type WebSearchResultItem = NonNullable<WebSearchStepPayload["sources"]>[number];
 
-function SourceFavicon({ domain }: { domain: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <Globe aria-hidden="true" className="size-4 shrink-0" />;
-  return (
-    <span className="relative grid size-4 shrink-0 place-items-center">
-      <Globe aria-hidden="true" className="size-3.5" />
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`/api/source-icon?domain=${encodeURIComponent(domain)}`}
-        alt="" width={16} height={16} loading="lazy" onError={() => setFailed(true)}
-        className="absolute inset-0 size-4 rounded" />
-    </span>
-  );
+export interface WebSearchStepItem {
+  id: string;
+  label: string;
+  query?: string;
+  resultsCount?: number;
+  hasSourcesPayload?: boolean;
+  sources: WebSearchResultItem[];
+  pending: boolean;
+  failed?: boolean;
+  kind?: "search" | "fetch";
 }
 
-export function BoardWebSearch({ steps, locale }: {
-  steps: { id: string; label: string; sources: WebSearchResultItem[]; pending: boolean }[];
+export interface BoardWebSearchProps {
+  steps: WebSearchStepItem[];
   locale: Locale;
-}) {
+  replyLanguage?: ReplyLanguage;
+}
+
+const SEARCH_STRINGS: Record<
+  ReplyLanguage,
+  {
+    searchAction: string;
+    resultsCountLabel: (count: number) => string;
+  }
+> = {
+  fr: {
+    searchAction: "Recherche",
+    resultsCountLabel: (count) =>
+      count === 1 ? "1 résultat" : `${count} résultats`,
+  },
+  en: {
+    searchAction: "Search",
+    resultsCountLabel: (count) =>
+      count === 1 ? "1 result" : `${count} results`,
+  },
+  darija_arabic: {
+    searchAction: "بحث",
+    resultsCountLabel: (count) =>
+      count === 1 ? "نتيجة وحدة" : `${count} نتائج`,
+  },
+  darija_latin: {
+    searchAction: "Ba7t",
+    resultsCountLabel: (count) =>
+      count === 1 ? "1 natija" : `${count} nata2ij`,
+  },
+  ar: {
+    searchAction: "بحث",
+    resultsCountLabel: (count) =>
+      count === 1 ? "نتيجة واحدة" : `${count} نتائج`,
+  },
+};
+
+export { TrailBranchConnector };
+
+export function BoardWebSearch({
+  steps,
+  locale,
+  replyLanguage,
+}: BoardWebSearchProps) {
   const reducedMotion = useReducedMotion();
+  const effectiveLang = replyLanguage ?? localeToReplyLanguage(locale);
+  const searchStrings = SEARCH_STRINGS[effectiveLang];
+  const replyStrings = getReplyStrings(effectiveLang, locale);
+
   return (
-    <ul className="ms-2 space-y-1 border-s border-border pb-1 ps-3">
-      {steps.map(({ id, label, sources, pending }) => (
-        <motion.li key={id} initial={reducedMotion ? false : { opacity: 0, filter: "blur(4px)", y: 4 }}
-          animate={{ opacity: 1, filter: "blur(0px)", y: 0 }} className="space-y-0.5 text-xs text-muted">
-          <p dir="auto" className={`break-words py-1 ${pending ? "live-shimmer text-foreground" : ""}`}>{label}</p>
-          {sources.length > 0 && <details className="group/sources ms-1 border-s border-border ps-2.5">
-            <summary className="flex min-h-7 cursor-pointer list-none flex-wrap items-center gap-1.5 [&::-webkit-details-marker]:hidden">
-              {sources.slice(0, 3).map((source) => <SourceFavicon key={source.url} domain={source.domain} />)}
-              <span>{locale === "darija" ? "المصادر" : "Sources"} ({sources.length})</span>
-              <ChevronDown aria-hidden="true" className="size-3 group-open/sources:rotate-180" />
-            </summary>
-            <ul>
-              {sources.map((source) => <li key={source.url}>
-                <a href={source.url} target="_blank" rel="noreferrer" className="flex min-h-8 items-center gap-2 py-1 hover:text-foreground">
-                  <SourceFavicon domain={source.domain} />
-                  <span dir="auto" className="min-w-0 flex-1 break-words">{source.title}</span>
-                  <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
-                </a>
-              </li>)}
-            </ul>
-          </details>}
-        </motion.li>
-      ))}
+    <ul className="space-y-0.5 pb-1">
+      {steps.map((step, index) => {
+        const isLastStep = index === steps.length - 1;
+        const isFetch = step.kind === "fetch";
+        const isSearch = !isFetch;
+        const queryText = step.query ?? step.label;
+        const hasCount =
+          typeof step.resultsCount === "number" ||
+          Boolean(step.hasSourcesPayload) ||
+          (!step.pending && step.sources.length > 0);
+        const actualCount = step.resultsCount ?? step.sources.length;
+
+        return (
+          <motion.li
+            key={step.id}
+            initial={
+              reducedMotion ? false : { opacity: 0, filter: "blur(5px)", y: 4 }
+            }
+            animate={{ opacity: 1, filter: "blur(0px)", y: 0 }}
+            transition={{ duration: 0.22 }}
+            className="relative ps-6 text-xs text-muted"
+          >
+            <TrailBranchConnector isLast={isLastStep} className="start-2" />
+
+            <div className="flex min-h-7 items-start gap-1.5 py-1">
+              <span className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center text-muted">
+                {step.failed ? (
+                  <AlertCircle
+                    aria-hidden="true"
+                    className="size-3.5 text-red-500"
+                  />
+                ) : isSearch ? (
+                  <Search aria-hidden="true" className="size-3" />
+                ) : (
+                  <Globe aria-hidden="true" className="size-3" />
+                )}
+              </span>
+
+              <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                {isSearch ? (
+                  <>
+                    <span className="shrink-0 text-muted">
+                      {searchStrings.searchAction}
+                    </span>
+                    {step.pending ? (
+                      <AnimatedShinyText
+                        dir="auto"
+                        className="min-w-0 break-words font-mono text-[11px]"
+                      >
+                        {queryText}
+                      </AnimatedShinyText>
+                    ) : (
+                      <span
+                        dir="auto"
+                        className={cn(
+                          "min-w-0 break-words font-mono text-[11px]",
+                          step.failed ? "text-red-500" : "text-foreground/85"
+                        )}
+                      >
+                        {queryText}
+                      </span>
+                    )}
+                    {hasCount && (
+                      <span className="ms-auto shrink-0 text-[11px] tabular-nums text-muted">
+                        {searchStrings.resultsCountLabel(actualCount)}
+                      </span>
+                    )}
+                  </>
+                ) : step.pending ? (
+                  <AnimatedShinyText dir="auto" className="min-w-0 break-words">
+                    {step.label}
+                  </AnimatedShinyText>
+                ) : (
+                  <span
+                    dir="auto"
+                    className={cn(
+                      "min-w-0 break-words",
+                      step.failed ? "text-red-500" : "text-foreground/85"
+                    )}
+                  >
+                    {step.label}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {step.sources.length > 0 && (
+              <div className="relative ps-5 pb-0.5">
+                <TrailBranchConnector isLast className="start-1.5" />
+                <SourcesDisclosure
+                  sources={step.sources}
+                  label={replyStrings.sourcesLabel}
+                  seeMoreLabel={replyStrings.seeMoreLabel}
+                  seeLessLabel={replyStrings.seeLessLabel}
+                  viewAllHintLabel={replyStrings.viewAllHintLabel}
+                />
+              </div>
+            )}
+          </motion.li>
+        );
+      })}
     </ul>
   );
 }

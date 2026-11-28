@@ -6,13 +6,13 @@ import { dictionaries } from "@/shared/i18n";
 import { useOutingStore } from "@/shared/store";
 import { LocaleSwitcher, ThemeToggle } from "@/shared/ui";
 
-export function Header() {
+export function Header({ compact = false }: { compact?: boolean }) {
   const locale = useOutingStore((s) => s.locale);
   const dict = dictionaries[locale];
 
   return (
     <header className="relative z-30 w-full bg-transparent">
-      <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-8 lg:px-12">
+      <div className={`mx-auto flex max-w-7xl items-center justify-between px-4 sm:px-8 lg:px-12 ${compact ? "h-14" : "h-20"}`}>
         <Link
           href="/"
           prefetch={true}
