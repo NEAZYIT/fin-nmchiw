@@ -9,6 +9,8 @@ import {
 import { runOutingOrchestrator } from "@/shared/api/agents/orchestrator.server";
 import { getServerEnv } from "@/shared/config/env.server";
 
+export const maxDuration = 60;
+
 const RequestSchema = z.object({
   mode: z.enum(["generate", "revise"]).default("generate"),
   preferences: PreferencesSchema,

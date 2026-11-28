@@ -866,7 +866,9 @@ Latest user message (THIS determines replyLanguage): ${JSON.stringify(instructio
     return text.trim() || summary;
   };
 
-  const maxSteps = Math.max(env.MAX_AGENT_STEPS, OUTING_CONFIG.limits.maxAgentSteps);
+  const maxSteps = options.repairHint
+    ? 5
+    : Math.max(env.MAX_AGENT_STEPS, OUTING_CONFIG.limits.maxAgentSteps);
   const aiResult = await runWithModelFallback(
     async (modelId) =>
       generateText({
@@ -1678,9 +1680,7 @@ ${replacementPrompt} ${options.repairHint ?? ""}`,
   if (
     !options.repairHint &&
     !signal.aborted &&
-    (exceedsBudget ||
-      impossibleSchedule ||
-      (travelHigh && route.status === "verified" && transportMad === null))
+    (exceedsBudget || impossibleSchedule)
   ) {
     emit({
       type: "task.started",
